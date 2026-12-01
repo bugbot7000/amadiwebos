@@ -8,8 +8,8 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: amadi-mac
-  cancel-in-progress: true
+  group: amadi-mac-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     strategy:
