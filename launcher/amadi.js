@@ -1,0 +1,665 @@
+/* Amadi Beach Front Resort home screen for Clean Your TV (webOS).
+ * Drawn over the Clean Your TV launcher: welcome screen with the guest's name on a
+ * blurred photo, then (any button) the home screen with clock, weather, room number,
+ * rotating info line and a five-app dock. Staff settings: press 2580.
+ * Same behaviour and sheet as the Amadi Android launcher (bugbot7000/tvLauncher). */
+(function (root) {
+  'use strict';
+  var doc = root.document;
+
+  // ---------------------------------------------------------------- settings
+  var DEFAULTS = {
+    room: '',
+    guestUrl:
+      'https://script.google.com/macros/s/AKfycbwDiQi-qombK52wT1SsEUHcg_MLTn3O0540AVdUyKMLUo3myMhYRhOAbVhTBQSs6dAlwg/exec?tv=1',
+    checkout: '11:00',
+    lat: '15.55',
+    lon: '73.75',
+    breakfast: '8:30 to 10:30 AM',
+    housekeeping: 'Until 5 PM'
+  };
+  var KEY = 'amadi.settings';
+  var settings = load(KEY, {});
+  function get(name) {
+    return settings[name] !== undefined ? settings[name] : DEFAULTS[name];
+  }
+  function set(name, value) {
+    settings[name] = value;
+    save(KEY, settings);
+  }
+  function load(key, fallback) {
+    try {
+      var v = JSON.parse(root.localStorage.getItem(key));
+      return v === null || v === undefined ? fallback : v;
+    } catch (_) {
+      return fallback;
+    }
+  }
+  function save(key, value) {
+    try {
+      root.localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) {}
+  }
+
+  var RESORT = 'Amadi Beach Front Resort';
+  var WALLPAPERS = [1, 2, 3, 4, 5, 6, 7].map(function (n) {
+    return 'amadi/wallpapers/Wall_' + n;
+  });
+  var WALL_INTERVAL = 60000;
+  // Dock: these apps only, in this order. Matched by the app's name on the TV, then by
+  // its usual webOS app ID.
+  var DOCK = [
+    { label: 'Netflix', names: ['netflix'], ids: ['netflix'] },
+    { label: 'YouTube', names: ['youtube'], ids: ['youtube.leanback.v4'] },
+    { label: 'Prime Video', names: ['prime video', 'amazon prime'], ids: ['amazon'] },
+    { label: 'Apple TV', names: ['apple tv'], ids: ['com.apple.appletv'] },
+    { label: 'LG Channels', names: ['lg channels'], ids: ['com.webos.app.lgchannels'] }
+  ];
+  var KEY_OK = 13,
+    KEY_BACK = 461,
+    KEY_ESC = 27;
+
+  // ---------------------------------------------------------------- helpers
+  function el(tag, cls, text) {
+    var e = doc.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function luna(uri, params, done) {
+    try {
+      var bridge = new root.PalmServiceBridge();
+      bridge.onservicecallback = function (raw) {
+        var r;
+        try {
+          r = JSON.parse(raw);
+        } catch (_) {
+          r = { returnValue: false };
+        }
+        if (done) done(r);
+      };
+      bridge.call(uri, JSON.stringify(params || {}));
+      return bridge;
+    } catch (e) {
+      if (done) done({ returnValue: false, errorText: String(e) });
+      return null;
+    }
+  }
+  function fetchText(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', url, true);
+      xhr.timeout = timeoutMs || 15000;
+      xhr.onload = function () {
+        if (xhr.status === 200) resolve(xhr.responseText);
+        else reject(new Error('HTTP ' + xhr.status));
+      };
+      xhr.onerror = function () {
+        reject(new Error('network'));
+      };
+      xhr.ontimeout = function () {
+        reject(new Error('timeout'));
+      };
+      xhr.send();
+    });
+  }
+  function titleCase(s) {
+    return String(s || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(function (w) {
+        return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+      })
+      .join(' ');
+  }
+
+  // CSV with quoted fields.
+  function parseCsv(text) {
+    var rows = [],
+      row = [],
+      field = '',
+      q = false;
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charAt(i);
+      if (q) {
+        if (c === '"') {
+          if (text.charAt(i + 1) === '"') {
+            field += '"';
+            i++;
+          } else q = false;
+        } else field += c;
+      } else if (c === '"') q = true;
+      else if (c === ',') {
+        row.push(field);
+        field = '';
+      } else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text.charAt(i + 1) === '\n') i++;
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+      } else field += c;
+    }
+    if (field !== '' || row.length) {
+      row.push(field);
+      rows.push(row);
+    }
+    return rows;
+  }
+  // dd/mm/yyyy, dd-mm-yyyy, dd.mm.yyyy or yyyy-mm-dd.
+  function parseDate(s) {
+    s = String(s || '').trim();
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+    if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+    m = /^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/.exec(s);
+    if (m) {
+      var y = +m[3];
+      if (y < 100) y += 2000;
+      return new Date(y, +m[2] - 1, +m[1]);
+    }
+    return null;
+  }
+  // Same rules as the Android launcher: a plain table (Room, Name[, Check-in, Check-out])
+  // or the front office Rooms grid with repeated Room/Name blocks.
+  function pickGuest(rows, room, now, checkout) {
+    if (!rows.length) return '';
+    var want = String(room).trim().toLowerCase();
+    var header = rows[0].map(function (h) {
+      return String(h).trim().toLowerCase();
+    });
+    var roomCols = [];
+    header.forEach(function (h, i) {
+      if (h === 'room' || h === 'room number' || h === 'room no') roomCols.push(i);
+    });
+    if (!roomCols.length) roomCols.push(0);
+    var cIn = -1,
+      cOut = -1;
+    header.forEach(function (h, i) {
+      if (cIn < 0 && (h.indexOf('check-in') >= 0 || h.indexOf('checkin') >= 0)) cIn = i;
+      if (cOut < 0 && (h.indexOf('check-out') >= 0 || h.indexOf('checkout') >= 0)) cOut = i;
+    });
+    var parts = String(checkout || '11:00').split(':');
+    var outH = parseInt(parts[0], 10) || 11,
+      outM = parseInt(parts[1], 10) || 0;
+    for (var r = 1; r < rows.length; r++) {
+      var row = rows[r];
+      var at = function (i) {
+        return i >= 0 && i < row.length ? String(row[i]).trim() : '';
+      };
+      for (var k = 0; k < roomCols.length; k++) {
+        var rc = roomCols[k];
+        var v = at(rc).toLowerCase();
+        if (/\.0$/.test(v)) v = v.slice(0, -2);
+        if (v !== want) continue;
+        var name = at(rc + 1);
+        if (!name) continue;
+        if (cIn >= 0 && cOut >= 0 && roomCols.length === 1) {
+          var dIn = parseDate(at(cIn)),
+            dOut = parseDate(at(cOut));
+          if (!dIn || !dOut) continue;
+          var end = new Date(dOut.getFullYear(), dOut.getMonth(), dOut.getDate(), outH, outM);
+          if (now < dIn || now >= end) continue;
+        }
+        return titleCase(name);
+      }
+    }
+    return '';
+  }
+
+  // ---------------------------------------------------------------- build the screen
+  var amadi, photoA, photoB, front, dearEl, roomEl, welcomeEl, timeEl, ampmEl, dateEl, weatherEl;
+  var tickerText, dockEl, settingsEl, pressEl;
+  var tiles = [],
+    focused = 0,
+    mode = 'welcome', // welcome | home | settings | off
+    wallIndex = 0,
+    guest = load('amadi.guest', { room: '', name: '' }),
+    ticker = load('amadi.ticker', []),
+    tickerIndex = 0,
+    codeBuffer = '',
+    codeTimer = null;
+
+  function photoSlot() {
+    var slot = el('div', 'amadi-photo');
+    slot.appendChild(el('img', 'amadi-sharp'));
+    slot.appendChild(el('img', 'amadi-blur'));
+    return slot;
+  }
+  function setPhoto(slot, index) {
+    var base = WALLPAPERS[index % WALLPAPERS.length];
+    slot.children[0].src = base + '.jpg';
+    slot.children[1].src = base + '_blur.jpg';
+  }
+
+  function build() {
+    amadi = el('div');
+    amadi.id = 'amadi';
+    photoA = photoSlot();
+    photoB = photoSlot();
+    photoB.style.opacity = '0';
+    amadi.appendChild(photoA);
+    amadi.appendChild(photoB);
+    front = photoA;
+    setPhoto(photoA, wallIndex);
+    amadi.appendChild(el('div', 'amadi-tint'));
+    amadi.appendChild(el('div', 'amadi-scrim-top'));
+    amadi.appendChild(el('div', 'amadi-scrim-bottom'));
+
+    var clock = el('div', 'amadi-clock amadi-ui');
+    var timeRow = el('div');
+    timeEl = el('span', 'amadi-time');
+    ampmEl = el('span', 'amadi-ampm');
+    timeRow.appendChild(timeEl);
+    timeRow.appendChild(ampmEl);
+    clock.appendChild(timeRow);
+    dateEl = el('div', 'amadi-date');
+    weatherEl = el('div', 'amadi-weather');
+    clock.appendChild(dateEl);
+    clock.appendChild(weatherEl);
+    amadi.appendChild(clock);
+
+    dearEl = el('div', 'amadi-line amadi-dear');
+    roomEl = el('div', 'amadi-line amadi-room');
+    welcomeEl = el('div', 'amadi-welcome');
+    amadi.appendChild(welcomeEl);
+    amadi.appendChild(dearEl);
+    amadi.appendChild(roomEl);
+
+    var tick = el('div', 'amadi-ticker amadi-ui');
+    tickerText = el('span', 'amadi-ticker-text');
+    tick.appendChild(tickerText);
+    amadi.appendChild(tick);
+
+    dockEl = el('div', 'amadi-dock amadi-ui');
+    DOCK.forEach(function (slot) {
+      var t = el('div', 'amadi-tile amadi-missing');
+      t.appendChild(el('span', '', slot.label));
+      dockEl.appendChild(t);
+      tiles.push({ slot: slot, el: t, app: null });
+    });
+    amadi.appendChild(dockEl);
+
+    pressEl = el('div', 'amadi-press', 'Press any button to continue');
+    amadi.appendChild(pressEl);
+
+    settingsEl = el('div', 'amadi-settings');
+    settingsEl.hidden = true;
+    amadi.appendChild(settingsEl);
+
+    doc.body.appendChild(amadi);
+    scale();
+    root.addEventListener('resize', scale);
+  }
+  function scale() {
+    var s = Math.min((root.innerWidth || 1920) / 1920, (root.innerHeight || 1080) / 1080);
+    amadi.style.transform = 'scale(' + s + ')';
+    amadi.style.webkitTransform = amadi.style.transform;
+  }
+
+  // ---------------------------------------------------------------- greeting
+  function renderGreeting() {
+    var room = get('room');
+    var name = guest && guest.room === room ? guest.name : '';
+    dearEl.textContent = name ? 'Dear ' + name + ',' : '';
+    dearEl.style.display = name ? '' : 'none';
+    roomEl.textContent = room ? 'Room ' + room : '';
+    // Home spot: name on the first line, room under it (room alone when nobody is in).
+    roomEl.style.top = name ? '112px' : '58px';
+    welcomeEl.textContent = 'Welcome to ' + RESORT;
+    placeGreeting();
+  }
+  // Moves the name line to the centre (enlarged) for the welcome; at home it sits top right.
+  function placeGreeting() {
+    var big = 1.45;
+    var w = dearEl.offsetWidth || 0;
+    var name = dearEl.style.display !== 'none' && dearEl.textContent;
+    // Welcome layout: name centred around y=470, welcome line under it.
+    welcomeEl.style.top = name ? '560px' : '500px';
+    if (mode === 'welcome' && name) {
+      var dx = 960 - (1920 - 72 - (w * big) / 2);
+      var dy = 470 - 52;
+      dearEl.style.transform = 'translate(' + dx + 'px,' + dy + 'px) scale(' + big + ')';
+    } else {
+      dearEl.style.transform = 'none';
+    }
+  }
+
+  // ---------------------------------------------------------------- clock, weather, photos, ticker
+  var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+    'September', 'October', 'November', 'December'];
+  function tickClock() {
+    var d = new Date();
+    var h = d.getHours() % 12 || 12;
+    var m = d.getMinutes();
+    timeEl.textContent = h + ':' + (m < 10 ? '0' : '') + m;
+    ampmEl.textContent = d.getHours() < 12 ? 'AM' : 'PM';
+    dateEl.textContent = DAYS[d.getDay()] + ', ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
+  }
+  function describe(c) {
+    if (c === 0) return 'Clear';
+    if (c <= 2) return 'Partly cloudy';
+    if (c === 3) return 'Cloudy';
+    if (c === 45 || c === 48) return 'Fog';
+    if (c >= 51 && c <= 57) return 'Drizzle';
+    if (c >= 61 && c <= 67) return 'Rain';
+    if (c >= 80 && c <= 82) return 'Showers';
+    if (c >= 95) return 'Thunderstorm';
+    return '';
+  }
+  function refreshWeather() {
+    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(get('lat')) +
+      '&longitude=' + encodeURIComponent(get('lon')) + '&current=temperature_2m,weather_code&timezone=auto';
+    fetchText(url).then(function (t) {
+      var c = JSON.parse(t).current;
+      if (!c) return;
+      weatherEl.textContent = Math.round(c.temperature_2m) + '°C  ' + describe(c.weather_code);
+    }, function () {});
+  }
+  function nextPhoto() {
+    if (doc.hidden || mode === 'off') return;
+    wallIndex = (wallIndex + 1) % WALLPAPERS.length;
+    var back = front === photoA ? photoB : photoA;
+    setPhoto(back, wallIndex);
+    var img = back.children[0];
+    var show = function () {
+      back.style.opacity = '1';
+      front.style.opacity = '0';
+      // Keep the new photo on top while the old one fades out.
+      amadi.insertBefore(front, back);
+      front = back;
+    };
+    if (img.complete) show();
+    else img.onload = show;
+  }
+  function defaultTicker() {
+    return [
+      'Breakfast is served ' + get('breakfast'),
+      'Housekeeping is available ' + String(get('housekeeping')).toLowerCase(),
+      'Checkout is at 11 AM',
+      'Dial 99 for the front desk and 77 for the restaurant'
+    ];
+  }
+  function showTicker() {
+    var list = ticker.length ? ticker : defaultTicker();
+    tickerIndex = tickerIndex % list.length;
+    tickerText.style.opacity = '0';
+    setTimeout(function () {
+      tickerText.textContent = list[tickerIndex];
+      tickerText.style.opacity = '1';
+      tickerIndex++;
+    }, 700);
+  }
+  function tickerUrl() {
+    var u = get('guestUrl');
+    if (!u) return '';
+    return u.replace(/([?&])tv=1(&|$)/, '$1').replace(/[?&]$/, '') + (u.indexOf('?') >= 0 ? '&' : '?') + 'tickr=1';
+  }
+
+  // ---------------------------------------------------------------- guest
+  var guestStatus = 'Not checked yet';
+  function refreshGuest() {
+    var room = get('room');
+    if (!room) {
+      guestStatus = 'Room number not set';
+      renderGreeting();
+      return Promise.resolve();
+    }
+    return fetchText(get('guestUrl')).then(function (t) {
+      if (/^\s*</.test(t)) {
+        guestStatus = 'Sheet not readable';
+        return;
+      }
+      var name = pickGuest(parseCsv(t), room, new Date(), get('checkout'));
+      guest = { room: room, name: name };
+      save('amadi.guest', guest);
+      guestStatus = name ? 'OK: ' + name : 'OK: no guest in room ' + room;
+      renderGreeting();
+    }, function (e) {
+      guestStatus = 'Offline (' + e.message + ')';
+    });
+  }
+  function refreshTicker() {
+    var url = tickerUrl();
+    if (!url) return;
+    fetchText(url).then(function (t) {
+      if (/^\s*</.test(t)) return;
+      var list = parseCsv(t)
+        .slice(1)
+        .map(function (r) {
+          return String(r[0] || '').trim();
+        })
+        .filter(Boolean);
+      if (list.length) {
+        ticker = list;
+        save('amadi.ticker', list);
+      }
+    }, function () {});
+  }
+
+  // ---------------------------------------------------------------- dock
+  function allApps() {
+    var lib = root.AmadiAppLibrary;
+    var out = [];
+    try {
+      if (lib) out = out.concat(lib.visible() || [], lib.available() || []);
+    } catch (_) {}
+    if (!out.length && root.TV_APPS && root.TV_APPS.apps) out = root.TV_APPS.apps;
+    return out.filter(function (a) {
+      return a && a.id && !a.input;
+    });
+  }
+  function resolveDock() {
+    var apps = allApps();
+    tiles.forEach(function (t) {
+      var found = null;
+      apps.forEach(function (a) {
+        var title = String(a.title || '').toLowerCase();
+        if (!found && t.slot.names.some(function (n) { return title.indexOf(n) >= 0; })) found = a;
+      });
+      apps.forEach(function (a) {
+        if (!found && t.slot.ids.indexOf(a.id) >= 0) found = a;
+      });
+      if (found && (!t.app || t.app.id !== found.id || t.app.icon !== found.icon)) {
+        t.app = found;
+        t.el.innerHTML = '';
+        if (found.iconColor) t.el.style.background = found.iconColor;
+        if (found.icon) {
+          var img = el('img');
+          img.src = found.icon;
+          img.alt = t.slot.label;
+          img.onerror = function () {
+            t.el.innerHTML = '';
+            t.el.appendChild(el('span', '', t.slot.label));
+          };
+          t.el.appendChild(img);
+        } else t.el.appendChild(el('span', '', t.slot.label));
+      }
+      t.el.classList.toggle('amadi-missing', !t.app);
+    });
+  }
+  function focusTile(i) {
+    focused = Math.max(0, Math.min(tiles.length - 1, i));
+    tiles.forEach(function (t, k) {
+      t.el.classList.toggle('amadi-focus', k === focused && mode === 'home');
+    });
+  }
+  function launch(t) {
+    var id = t.app ? t.app.id : t.slot.ids[0];
+    luna('luna://com.webos.applicationManager/launch', { id: id, params: {} }, function (r) {
+      if (r.returnValue === false && root.HomeAppControls && root.HomeAppControls.launch)
+        root.HomeAppControls.launch(id, t.slot.label);
+    });
+  }
+
+  // ---------------------------------------------------------------- welcome -> home
+  function showWelcome() {
+    mode = 'welcome';
+    amadi.hidden = false;
+    settingsEl.hidden = true;
+    amadi.classList.remove('amadi-home');
+    focusTile(focused);
+    renderGreeting();
+    // Open the sharp photo now so the change to home doesn't wait for it.
+    var pre = new Image();
+    pre.src = WALLPAPERS[wallIndex] + '.jpg';
+  }
+  function goHome() {
+    mode = 'home';
+    amadi.hidden = false;
+    settingsEl.hidden = true;
+    amadi.classList.add('amadi-home');
+    placeGreeting();
+    focusTile(0);
+  }
+
+  // ---------------------------------------------------------------- staff settings
+  var rows = [],
+    rowFocus = 0,
+    editingRoom = null;
+  function openSettings() {
+    mode = 'settings';
+    rowFocus = 0;
+    editingRoom = null;
+    settingsEl.hidden = false;
+    renderSettings();
+  }
+  function closeSettings() {
+    settingsEl.hidden = true;
+    goHome();
+  }
+  function renderSettings() {
+    rows = [
+      { label: 'Room number', value: editingRoom !== null ? editingRoom + '_' : get('room') || 'Not set', act: function () {
+        if (editingRoom === null) editingRoom = '';
+        else {
+          set('room', editingRoom);
+          editingRoom = null;
+          guestStatus = 'Checking…';
+          refreshGuest().then(renderSettings);
+        }
+      } },
+      { label: 'Guest', value: guestStatus + (guest && guest.name && guest.room === get('room') ? '' : ''), act: function () {
+        guestStatus = 'Checking…';
+        renderSettings();
+        refreshGuest().then(function () { refreshTicker(); renderSettings(); });
+      } },
+      { label: 'Show the welcome screen', value: '', act: function () { settingsEl.hidden = true; showWelcome(); } },
+      { label: 'Open Clean Your TV settings', value: '', act: function () { hideAmadi(); } },
+      { label: 'Close', value: '', act: closeSettings }
+    ];
+    settingsEl.innerHTML = '';
+    settingsEl.appendChild(el('h1', '', 'Amadi settings'));
+    rows.forEach(function (r, i) {
+      var row = el('div', 'amadi-row' + (i === rowFocus ? ' amadi-focus' : ''));
+      row.appendChild(el('span', '', r.label));
+      row.appendChild(el('span', 'amadi-value', r.value));
+      settingsEl.appendChild(row);
+    });
+    settingsEl.appendChild(el('div', 'amadi-hint', editingRoom !== null
+      ? 'Type the room number with the number keys, then press OK. Back deletes.'
+      : 'Room number: select it, press OK, type the number, press OK. Guest: press OK to check the sheet now.'));
+  }
+  function settingsKey(key) {
+    if (editingRoom !== null) {
+      if (key >= 48 && key <= 57) editingRoom = (editingRoom + (key - 48)).slice(0, 6);
+      else if (key === KEY_BACK || key === KEY_ESC) {
+        if (editingRoom.length) editingRoom = editingRoom.slice(0, -1);
+        else editingRoom = null;
+      } else if (key === KEY_OK) rows[0].act();
+      renderSettings();
+      return;
+    }
+    if (key === 38) rowFocus = Math.max(0, rowFocus - 1);
+    else if (key === 40) rowFocus = Math.min(rows.length - 1, rowFocus + 1);
+    else if (key === KEY_OK) {
+      rows[rowFocus].act();
+      if (mode !== 'settings') return;
+    } else if (key === KEY_BACK || key === KEY_ESC) {
+      closeSettings();
+      return;
+    }
+    renderSettings();
+  }
+  // Hands the screen to Clean Your TV until the launcher is opened again (Home).
+  function hideAmadi() {
+    mode = 'off';
+    amadi.hidden = true;
+  }
+
+  // ---------------------------------------------------------------- keys
+  function onKey(event) {
+    if (mode === 'off') return;
+    var key = event.keyCode;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    if (event.repeat && mode === 'welcome') return;
+    if (mode === 'settings') {
+      settingsKey(key);
+      return;
+    }
+    // 2580 opens staff settings (from the welcome or the home screen).
+    if (key >= 48 && key <= 57) {
+      codeBuffer = (codeBuffer + (key - 48)).slice(-4);
+      clearTimeout(codeTimer);
+      codeTimer = setTimeout(function () { codeBuffer = ''; }, 3000);
+      if (codeBuffer === '2580') {
+        codeBuffer = '';
+        openSettings();
+        return;
+      }
+    }
+    if (mode === 'welcome') {
+      goHome();
+      return;
+    }
+    if (key === 37) focusTile(focused - 1);
+    else if (key === 39) focusTile(focused + 1);
+    else if (key === KEY_OK) launch(tiles[focused]);
+  }
+
+  // ---------------------------------------------------------------- start
+  function start() {
+    if (amadi) return;
+    build();
+    tickClock();
+    renderGreeting();
+    showWelcome();
+    showTicker();
+    resolveDock();
+    refreshGuest();
+    refreshTicker();
+    refreshWeather();
+    setInterval(tickClock, 5000);
+    setInterval(nextPhoto, WALL_INTERVAL);
+    setInterval(showTicker, 8000);
+    setInterval(refreshGuest, 15 * 60000);
+    setInterval(refreshTicker, 15 * 60000);
+    setInterval(refreshWeather, 30 * 60000);
+    // The app list arrives a little after start; keep matching the dock to it.
+    var tries = 0;
+    var poll = setInterval(function () {
+      resolveDock();
+      if (++tries > 30) {
+        clearInterval(poll);
+        setInterval(resolveDock, 60000);
+      }
+    }, 2000);
+    // Fonts change the name's width; place it again once they are in.
+    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(placeGreeting);
+    root.addEventListener('keydown', onKey, true);
+    // Back to Amadi when the launcher is brought up again after "Open Clean Your TV settings".
+    var reshow = function () {
+      if (!doc.hidden && mode === 'off') goHome();
+    };
+    doc.addEventListener('visibilitychange', reshow);
+    doc.addEventListener('webOSRelaunch', function () {
+      if (mode === 'off') goHome();
+    });
+  }
+  root.AmadiHome = { showWelcome: function () { if (amadi) showWelcome(); }, goHome: function () { if (amadi) goHome(); } };
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start);
+  else start();
+})(window);

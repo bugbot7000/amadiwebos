@@ -1,0 +1,298 @@
+/* Amadi Beach Front Resort home screen, drawn over the Clean Your TV launcher.
+   Logical 1920x1080 stage, scaled to the real screen by amadi.js. */
+@font-face {
+  font-family: 'Amadi Serif';
+  src: url('amadi/fonts/PlayfairDisplay-Medium.ttf');
+  font-weight: 500;
+}
+@font-face {
+  font-family: 'Amadi Sans';
+  src: url('amadi/fonts/Roboto-Regular.ttf');
+  font-weight: 400;
+}
+@font-face {
+  font-family: 'Amadi Sans';
+  src: url('amadi/fonts/Roboto-Medium.ttf');
+  font-weight: 500;
+}
+
+#amadi {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  transform-origin: 0 0;
+  overflow: hidden;
+  z-index: 2147483000;
+  background: #0f2a2c;
+  color: #fff;
+  font-family: 'Amadi Sans', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#amadi[hidden] {
+  display: none;
+}
+#amadi * {
+  box-sizing: border-box;
+}
+
+/* Photos: each slot holds the sharp photo and its pre-blurred copy. */
+.amadi-photo {
+  position: absolute;
+  inset: 0;
+  transition: opacity 2s ease-in-out;
+}
+.amadi-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.amadi-photo .amadi-blur {
+  transition: opacity 1.6s ease-in-out;
+}
+#amadi.amadi-home .amadi-photo .amadi-blur {
+  opacity: 0;
+}
+.amadi-tint {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 42, 44, 0.38);
+  transition: background 1.6s ease-in-out;
+}
+#amadi.amadi-home .amadi-tint {
+  background: rgba(15, 42, 44, 0.18);
+}
+.amadi-scrim-top,
+.amadi-scrim-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  opacity: 0;
+  transition: opacity 1.6s ease-in-out;
+}
+.amadi-scrim-top {
+  top: 0;
+  height: 380px;
+  background: linear-gradient(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0));
+}
+.amadi-scrim-bottom {
+  bottom: 0;
+  height: 520px;
+  background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.4));
+}
+#amadi.amadi-home .amadi-scrim-top,
+#amadi.amadi-home .amadi-scrim-bottom {
+  opacity: 1;
+}
+
+/* Greeting lines are placed at their home-screen spot (top right); on the welcome
+   amadi.js moves and enlarges them to the centre with a transform, and the change
+   to home animates that transform away. */
+.amadi-line {
+  position: absolute;
+  right: 72px;
+  white-space: nowrap;
+  transform-origin: 100% 0;
+  transition: transform 1.6s cubic-bezier(0.65, 0, 0.35, 1);
+  will-change: transform;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.45);
+}
+.amadi-dear {
+  top: 52px;
+  font-family: 'Amadi Serif', serif;
+  font-weight: 500;
+  font-size: 44px;
+  line-height: 1.2;
+}
+.amadi-room {
+  font-weight: 500;
+  font-size: 32px;
+  line-height: 1.2;
+  opacity: 0;
+  transition: opacity 0.9s ease-in-out 0.9s;
+}
+#amadi.amadi-home .amadi-room {
+  opacity: 1;
+}
+.amadi-welcome {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-family: 'Amadi Serif', serif;
+  font-weight: 500;
+  font-size: 46px;
+  line-height: 1.3;
+  transition: opacity 0.7s ease-in-out;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.35);
+}
+#amadi.amadi-home .amadi-welcome {
+  opacity: 0;
+}
+.amadi-press {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 70px;
+  text-align: center;
+  font-size: 22px;
+  animation: amadi-pulse 2.8s ease-in-out infinite;
+}
+#amadi.amadi-home .amadi-press {
+  display: none;
+}
+@keyframes amadi-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+/* Home screen parts: hidden on the welcome, slide/fade in after it. */
+.amadi-ui {
+  opacity: 0;
+  transition:
+    opacity 1s ease-out,
+    transform 1.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#amadi.amadi-home .amadi-ui {
+  opacity: 1;
+  transform: none !important;
+}
+.amadi-clock {
+  position: absolute;
+  left: 72px;
+  top: 52px;
+  transform: translateX(-60px);
+  transition-delay: 0.35s;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
+}
+.amadi-time {
+  font-size: 92px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -1px;
+}
+.amadi-ampm {
+  font-size: 40px;
+  margin-left: 10px;
+}
+.amadi-date {
+  font-size: 26px;
+  margin-top: 12px;
+  opacity: 0.92;
+}
+.amadi-weather {
+  font-size: 26px;
+  margin-top: 10px;
+  opacity: 0.92;
+}
+.amadi-ticker {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 610px;
+  text-align: center;
+  font-size: 32px;
+  font-weight: 500;
+  transform: translateY(20px);
+  transition-delay: 0.9s;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5);
+}
+.amadi-ticker-text {
+  transition: opacity 0.7s ease-in-out;
+}
+.amadi-dock {
+  position: absolute;
+  left: 72px;
+  right: 72px;
+  bottom: 56px;
+  height: 236px;
+  padding: 26px;
+  border-radius: 34px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  display: flex;
+  gap: 26px;
+  transform: translateY(80px);
+  transition-delay: 0.55s;
+}
+.amadi-tile {
+  flex: 1 1 0;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #1d1d1f;
+  border: 4px solid transparent;
+  transition:
+    transform 0.18s ease-out,
+    border-color 0.18s ease-out;
+}
+.amadi-tile img {
+  max-width: 62%;
+  max-height: 70%;
+  object-fit: contain;
+}
+.amadi-tile span {
+  font-size: 30px;
+  font-weight: 500;
+}
+.amadi-tile.amadi-focus {
+  transform: scale(1.06);
+  border-color: #fff;
+}
+.amadi-tile.amadi-missing {
+  opacity: 0.45;
+}
+
+/* Staff settings (opened with 2580). */
+.amadi-settings {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 22, 24, 0.94);
+  padding: 80px 140px;
+  font-size: 28px;
+}
+.amadi-settings[hidden] {
+  display: none;
+}
+.amadi-settings h1 {
+  font-family: 'Amadi Serif', serif;
+  font-weight: 500;
+  font-size: 48px;
+  margin: 0 0 30px;
+}
+.amadi-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 18px 26px;
+  border-radius: 14px;
+  margin-bottom: 8px;
+  border: 3px solid transparent;
+}
+.amadi-row .amadi-value {
+  opacity: 0.75;
+  max-width: 60%;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.amadi-row.amadi-focus {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.85);
+}
+.amadi-hint {
+  margin-top: 26px;
+  font-size: 22px;
+  opacity: 0.7;
+}

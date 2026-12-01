@@ -1034,6 +1034,8 @@
       inputSources && inputSources.list,
       window.HomePackagedInventory
     );
+    // Amadi: the Amadi home screen (amadi.js) matches its dock apps against this list.
+    window.AmadiAppLibrary = library;
     var firstInput = library.firstInput();
     if (firstInput && !library.input(firstInput))
       initialInputFocus = firstInput;
