@@ -1,6 +1,6 @@
 name: Amadi Mac installer
 # Builds the Clean Your TV Mac app (with the Amadi launcher inside) from the amadi branch
-# and publishes it as a GitHub release "amadi-mac-N" (cytv-macos-arm64.zip, Apple Silicon only).
+# and publishes it as a GitHub release "amadi-mac-N" (cytv-macos-x64.zip; runs on Apple Silicon via Rosetta).
 on:
   push:
     branches: [amadi]
@@ -16,8 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            arch: arm64
+          # GitHub's Apple Silicon Macs are often unavailable ("capacity constraints"); the
+          # Intel build runs on Apple Silicon Macs through Rosetta.
+          - os: macos-15-intel
+            arch: x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -59,4 +61,4 @@ jobs:
           gh release create "amadi-mac-${GITHUB_RUN_NUMBER}" out/*.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Amadi Mac installer ${GITHUB_RUN_NUMBER}" \
-            --notes "Built from ${GITHUB_SHA} on the amadi branch. Apple Silicon Mac: cytv-macos-arm64.zip."
+            --notes "Built from ${GITHUB_SHA} on the amadi branch. Mac app: cytv-macos-x64.zip (Intel build; runs on Apple Silicon through Rosetta)."
