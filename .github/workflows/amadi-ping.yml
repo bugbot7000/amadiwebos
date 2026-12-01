@@ -1,5 +1,7 @@
 name: Amadi runner check
-on: workflow_dispatch
+on:
+  push:
+    branches: [amadi]
 jobs:
   linux:
     runs-on: ubuntu-latest
