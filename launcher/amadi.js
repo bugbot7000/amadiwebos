@@ -369,7 +369,13 @@
     if (c >= 95) return 'Thunderstorm';
     return '';
   }
+  // Browser preview (no internet access there): sample weather and guest.
+  var PREVIEW = root.AMADI_PREVIEW || null;
   function refreshWeather() {
+    if (PREVIEW) {
+      weatherEl.textContent = PREVIEW.weather || '';
+      return;
+    }
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(get('lat')) +
       '&longitude=' + encodeURIComponent(get('lon')) + '&current=temperature_2m,weather_code&timezone=auto';
     fetchText(url).then(function (t) {
@@ -422,6 +428,12 @@
   var guestStatus = 'Not checked yet';
   function refreshGuest() {
     var room = get('room');
+    if (PREVIEW) {
+      guest = { room: room, name: room ? PREVIEW.guest || '' : '' };
+      guestStatus = 'Preview: ' + (guest.name || 'no guest');
+      renderGreeting();
+      return Promise.resolve();
+    }
     if (!room) {
       guestStatus = 'Room number not set';
       renderGreeting();
@@ -442,6 +454,7 @@
     });
   }
   function refreshTicker() {
+    if (PREVIEW) return;
     var url = tickerUrl();
     if (!url) return;
     fetchText(url).then(function (t) {
