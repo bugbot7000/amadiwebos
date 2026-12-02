@@ -350,11 +350,15 @@
   var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
     'September', 'October', 'November', 'December'];
+  function two(n) {
+    return (n < 10 ? '0' : '') + n;
+  }
+  var counting = false;
   function tickClock() {
     var d = new Date();
     var h = d.getHours() % 12 || 12;
     var m = d.getMinutes();
-    timeEl.textContent = h + ':' + (m < 10 ? '0' : '') + m;
+    if (!counting) timeEl.textContent = two(h) + ':' + two(m);
     ampmEl.textContent = d.getHours() < 12 ? 'AM' : 'PM';
     dateEl.textContent = DAYS[d.getDay()] + ', ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
   }
@@ -559,10 +563,45 @@
     var pre = new Image();
     pre.src = WALLPAPERS[wallIndex] + '.jpg';
   }
+  // Clock digits count up from 00:00 to the time while the clock glides in (as on Android).
+  var countTimer = null;
+  function countUp() {
+    var d = new Date();
+    var H = d.getHours() % 12 || 12,
+      M = d.getMinutes();
+    var startAt = Date.now() + 450,
+      dur = 1500;
+    counting = true;
+    timeEl.textContent = '00:00';
+    ampmEl.style.opacity = '0';
+    clearInterval(countTimer);
+    countTimer = setInterval(function () {
+      var t = (Date.now() - startAt) / dur;
+      if (t < 0) return;
+      if (t >= 1) {
+        clearInterval(countTimer);
+        counting = false;
+        ampmEl.style.opacity = '';
+        tickClock();
+        return;
+      }
+      var v = 1 - Math.pow(1 - t, 3);
+      timeEl.textContent = two(Math.round(H * v)) + ':' + two(Math.round(M * v));
+      ampmEl.style.opacity = String(v);
+    }, 33);
+  }
+  var introTimer = null;
   function goHome() {
+    var fromWelcome = !amadi.classList.contains('amadi-home');
     mode = 'home';
     amadi.hidden = false;
     settingsEl.hidden = true;
+    if (fromWelcome) {
+      amadi.classList.add('amadi-intro');
+      clearTimeout(introTimer);
+      introTimer = setTimeout(function () { amadi.classList.remove('amadi-intro'); }, 2200);
+      countUp();
+    }
     amadi.classList.add('amadi-home');
     placeGreeting();
     focusTile(0);
