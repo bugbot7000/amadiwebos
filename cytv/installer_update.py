@@ -10,9 +10,12 @@ import webbrowser
 from . import __version__, prompts
 from .errors import UserError
 
-REPOSITORY = 'https://github.com/Razdva122/clean-your-tv-lg-webos'
+# Amadi: check the Amadi fork, not the original project, so the installer never offers to
+# switch to an upstream version without the Amadi home screen. (Amadi builds are GitHub
+# pre-releases, which /releases/latest does not list, so the check simply finds nothing.)
+REPOSITORY = 'https://github.com/bugbot7000/amadiwebos'
 RELEASES = REPOSITORY + '/releases/latest'
-API = 'https://api.github.com/repos/Razdva122/clean-your-tv-lg-webos/releases/latest'
+API = 'https://api.github.com/repos/bugbot7000/amadiwebos/releases/latest'
 DOWNLOAD = 'Open GitHub and download the latest version'
 CONTINUE = 'No, install this version'
 PROMPT = 'Installer version choice: '
