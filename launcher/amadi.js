@@ -326,7 +326,7 @@
     dearEl.style.display = name ? '' : 'none';
     roomEl.textContent = room ? 'Room ' + room : '';
     // Home spot: name on the first line, room under it (room alone when nobody is in).
-    roomEl.style.top = name ? '112px' : '58px';
+    roomEl.style.top = name ? '128px' : '60px';
     welcomeEl.textContent = 'Welcome to ' + RESORT;
     placeGreeting();
   }
@@ -336,10 +336,10 @@
     var w = dearEl.offsetWidth || 0;
     var name = dearEl.style.display !== 'none' && dearEl.textContent;
     // Welcome layout: name centred around y=470, welcome line under it.
-    welcomeEl.style.top = name ? '560px' : '500px';
+    welcomeEl.style.top = name ? '590px' : '490px';
     if (mode === 'welcome' && name) {
       var dx = 960 - (1920 - 72 - (w * big) / 2);
-      var dy = 470 - 52;
+      var dy = 450 - 52;
       dearEl.style.transform = 'translate(' + dx + 'px,' + dy + 'px) scale(' + big + ')';
     } else {
       dearEl.style.transform = 'none';
