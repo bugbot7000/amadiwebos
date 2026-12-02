@@ -643,6 +643,27 @@
   }
 
   // ---------------------------------------------------------------- keys
+  var heldKey = null,
+    armedAfter = 0;
+  // Key releases and key presses never reach the Clean Your TV screen underneath either.
+  function onKeyOther(event) {
+    if (mode === 'off') return;
+    if (event.type === 'keyup' && event.keyCode === heldKey) heldKey = null;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+  }
+  // Pointer (Magic Remote) clicks: dismiss the welcome; never reach the screen underneath.
+  function onPointer(event) {
+    if (mode === 'off') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    if (event.type === 'click' && mode === 'welcome') {
+      armedAfter = Date.now() + 700;
+      goHome();
+    }
+  }
   function onKey(event) {
     if (mode === 'off') return;
     var key = event.keyCode;
@@ -667,9 +688,14 @@
       }
     }
     if (mode === 'welcome') {
+      // The button that dismisses the welcome must not also open the app under focus:
+      // ignore it (and its auto-repeat) until it has been released, plus a short pause.
+      armedAfter = Date.now() + 700;
+      heldKey = key;
       goHome();
       return;
     }
+    if (key === heldKey || Date.now() < armedAfter) return;
     if (key === 37) focusTile(focused - 1);
     else if (key === 39) focusTile(focused + 1);
     else if (key === KEY_OK) launch(tiles[focused]);
@@ -705,6 +731,11 @@
     // Fonts change the name's width; place it again once they are in.
     if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(placeGreeting);
     root.addEventListener('keydown', onKey, true);
+    root.addEventListener('keyup', onKeyOther, true);
+    root.addEventListener('keypress', onKeyOther, true);
+    ['click', 'mousedown', 'mouseup', 'dblclick'].forEach(function (type) {
+      root.addEventListener(type, onPointer, true);
+    });
     // Back to Amadi when the launcher is brought up again after "Open Clean Your TV settings".
     var reshow = function () {
       if (!doc.hidden && mode === 'off') goHome();
