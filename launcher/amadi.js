@@ -209,7 +209,7 @@
 
   // ---------------------------------------------------------------- build the screen
   var amadi, photoA, photoB, front, dearEl, roomEl, welcomeEl, timeEl, ampmEl, dateEl, weatherEl;
-  var tickerText, dockEl, settingsEl, pressEl, noticeEl, noticeTitle, noticeTimer = null;
+  var tickerText, tickerIcon, tickerMsg, tickerDots, dockEl, settingsEl, pressEl, noticeEl, noticeTitle, noticeTimer = null;
   var tiles = [],
     focused = 0,
     mode = 'welcome', // welcome | home | settings | notice | off
@@ -267,8 +267,14 @@
     amadi.appendChild(roomEl);
 
     var tick = el('div', 'amadi-ticker amadi-ui');
-    tickerText = el('span', 'amadi-ticker-text');
+    tickerText = el('div', 'amadi-ticker-text');
+    tickerIcon = el('span', 'amadi-ticker-icon');
+    tickerMsg = el('span', 'amadi-ticker-msg');
+    tickerText.appendChild(tickerIcon);
+    tickerText.appendChild(tickerMsg);
+    tickerDots = el('div', 'amadi-ticker-dots');
     tick.appendChild(tickerText);
+    tick.appendChild(tickerDots);
     amadi.appendChild(tick);
 
     dockEl = el('div', 'amadi-dock amadi-ui');
@@ -412,14 +418,33 @@
       'Dial 99 for the front desk and 77 for the restaurant'
     ];
   }
+  // Material icons (Apache 2.0), chosen by the tip's words, as on the Android launcher.
+  var TIP_ICONS = { "free_breakfast": "M4 19h16v2H4zM20 3H4v10c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.11 0 2-.9 2-2V5c0-1.11-.89-2-2-2zm-4 10c0 1.1-.9 2-2 2H8c-1.1 0-2-.9-2-2V5h10v8zm4-5h-2V5h2v3z", "cleaning_services": "M16,11h-1V3c0-1.1-0.9-2-2-2h-2C9.9,1,9,1.9,9,3v8H8c-2.76,0-5,2.24-5,5v7h18v-7C21,13.24,18.76,11,16,11z M11,3h2v8h-2V3 z M19,21h-2v-3c0-0.55-0.45-1-1-1s-1,0.45-1,1v3h-2v-3c0-0.55-0.45-1-1-1s-1,0.45-1,1v3H9v-3c0-0.55-0.45-1-1-1s-1,0.45-1,1v3H5 v-5c0-1.65,1.35-3,3-3h8c1.65,0,3,1.35,3,3V21z", "logout": "M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z", "phone": "M6.54 5c.06.89.21 1.76.45 2.59l-1.2 1.2c-.41-1.2-.67-2.47-.76-3.79h1.51m9.86 12.02c.85.24 1.72.39 2.6.45v1.49c-1.32-.09-2.59-.35-3.8-.75l1.2-1.19M7.5 3H4c-.55 0-1 .45-1 1 0 9.39 7.61 17 17 17 .55 0 1-.45 1-1v-3.49c0-.55-.45-1-1-1-1.24 0-2.45-.2-3.57-.57-.1-.04-.21-.05-.31-.05-.26 0-.51.1-.71.29l-2.2 2.2c-2.83-1.45-5.15-3.76-6.59-6.59l2.2-2.2c.28-.28.36-.67.25-1.02C8.7 6.45 8.5 5.25 8.5 4c0-.55-.45-1-1-1z", "wifi": "M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z", "beach_access": "M21 19.57l-1.427 1.428-6.442-6.442 1.43-1.428zM13.12 3c-2.58 0-5.16.98-7.14 2.95l-.01.01c-3.95 3.95-3.95 10.36 0 14.31l14.3-14.31C18.3 3.99 15.71 3 13.12 3zM6.14 17.27C5.4 16.03 5 14.61 5 13.12c0-.93.16-1.82.46-2.67.19 1.91.89 3.79 2.07 5.44l-1.39 1.38zm2.84-2.84C7.63 12.38 7.12 9.93 7.6 7.6c.58-.12 1.16-.18 1.75-.18 1.8 0 3.55.55 5.08 1.56l-5.45 5.45zm1.47-8.97c.85-.3 1.74-.46 2.67-.46 1.49 0 2.91.4 4.15 1.14l-1.39 1.39c-1.65-1.18-3.52-1.88-5.43-2.07z", "info": "M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" };
+  function tipIcon(m) {
+    var t = m.toLowerCase();
+    var has = function (w) { return t.indexOf(w) >= 0; };
+    if (has('breakfast') || has('lunch') || has('dinner') || has('restaurant menu')) return TIP_ICONS.free_breakfast;
+    if (has('housekeeping') || has('clean')) return TIP_ICONS.cleaning_services;
+    if (has('checkout') || has('check-out') || has('check out')) return TIP_ICONS.logout;
+    if (has('dial') || has('call') || has('phone')) return TIP_ICONS.phone;
+    if (has('wifi') || has('wi-fi')) return TIP_ICONS.wifi;
+    if (has('pool') || has('beach')) return TIP_ICONS.beach_access;
+    return TIP_ICONS.info;
+  }
   function showTicker() {
     var list = ticker.length ? ticker : defaultTicker();
     tickerIndex = tickerIndex % list.length;
     tickerText.style.opacity = '0';
     setTimeout(function () {
-      tickerText.textContent = list[tickerIndex];
+      var i = tickerIndex % list.length;
+      tickerIcon.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + tipIcon(list[i]) + '"/></svg>';
+      tickerMsg.textContent = list[i];
+      var dots = '';
+      if (list.length > 1)
+        for (var d = 0; d < list.length; d++) dots += '<i' + (d === i ? ' class="on"' : '') + '></i>';
+      tickerDots.innerHTML = dots;
       tickerText.style.opacity = '1';
-      tickerIndex++;
+      tickerIndex = i + 1;
     }, 700);
   }
   function tickerUrl() {
@@ -536,12 +561,15 @@
     noticeTimer = setTimeout(function () {
       startApp(t);
       // Back to the home screen underneath once the app has had time to open.
-      setTimeout(function () {
-        noticeEl.hidden = true;
-        noticeEl.classList.remove('amadi-running');
-        if (mode === 'notice') mode = 'home';
-      }, 1500);
+      noticeTimer = setTimeout(endNotice, 1500);
     }, 5000);
+  }
+  // Leaves the "Opening ..." screen straight away (Back, or the Home button relaunching us).
+  function endNotice() {
+    clearTimeout(noticeTimer);
+    noticeEl.hidden = true;
+    noticeEl.classList.remove('amadi-running');
+    if (mode === 'notice') mode = 'home';
   }
   function startApp(t) {
     var id = t.app ? t.app.id : t.slot.ids[0];
@@ -711,7 +739,10 @@
     event.stopPropagation();
     if (event.stopImmediatePropagation) event.stopImmediatePropagation();
     if (event.repeat && mode === 'welcome') return;
-    if (mode === 'notice') return;
+    if (mode === 'notice') {
+      if (key === KEY_BACK || key === KEY_ESC) endNotice();
+      return;
+    }
     if (mode === 'settings') {
       settingsKey(key);
       return;
@@ -778,10 +809,13 @@
     });
     // Back to Amadi when the launcher is brought up again after "Open Clean Your TV settings".
     var reshow = function () {
-      if (!doc.hidden && mode === 'off') goHome();
+      if (doc.hidden) return;
+      if (mode === 'notice') endNotice();
+      if (mode === 'off') goHome();
     };
     doc.addEventListener('visibilitychange', reshow);
     doc.addEventListener('webOSRelaunch', function () {
+      if (mode === 'notice') endNotice();
       if (mode === 'off') goHome();
     });
   }
