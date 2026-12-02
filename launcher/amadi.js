@@ -656,7 +656,8 @@
   // Pointer (Magic Remote) clicks: dismiss the welcome; never reach the screen underneath.
   function onPointer(event) {
     if (mode === 'off') return;
-    event.preventDefault();
+    // No preventDefault on mousedown: it would stop the page from taking keyboard focus.
+    if (event.type !== 'mousedown') event.preventDefault();
     event.stopPropagation();
     if (event.stopImmediatePropagation) event.stopImmediatePropagation();
     if (event.type === 'click' && mode === 'welcome') {

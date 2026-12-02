@@ -249,7 +249,7 @@
 /* Focus outline fades smoothly between white and black, so it shows on white icons too.
    -webkit- copies are for the TV's older browser engine. */
 .amadi-tile.amadi-focus {
-  transform: scale(1.06);
+  transform: scale(1.16);
   border-color: #fff;
   -webkit-animation: amadi-ring 1.6s ease-in-out infinite alternate;
   animation: amadi-ring 1.6s ease-in-out infinite alternate;
