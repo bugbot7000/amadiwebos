@@ -246,24 +246,23 @@
   font-size: 40px;
   font-weight: 500;
 }
-/* Focus outline blinks white/black (with a ring of the other colour outside it), so it
-   shows on white app icons as well as dark ones. */
+/* Focus outline fades smoothly between white and black, so it shows on white icons too.
+   -webkit- copies are for the TV's older browser engine. */
 .amadi-tile.amadi-focus {
   transform: scale(1.06);
   border-color: #fff;
-  box-shadow: 0 0 0 4px #000;
-  animation: amadi-ring 1.2s steps(1, end) infinite;
+  -webkit-animation: amadi-ring 1.6s ease-in-out infinite alternate;
+  animation: amadi-ring 1.6s ease-in-out infinite alternate;
+}
+@-webkit-keyframes amadi-ring {
+  from { border-color: #fff; }
+  to { border-color: #000; }
 }
 @keyframes amadi-ring {
-  0% {
-    border-color: #fff;
-    box-shadow: 0 0 0 4px #000;
-  }
-  50% {
-    border-color: #000;
-    box-shadow: 0 0 0 4px #fff;
-  }
+  from { border-color: #fff; }
+  to { border-color: #000; }
 }
+
 .amadi-tile.amadi-missing {
   opacity: 0.45;
 }
