@@ -299,3 +299,56 @@
   font-size: 22px;
   opacity: 0.7;
 }
+
+/* "Opening <app>" notice shown for 5 seconds before an app starts. */
+.amadi-notice {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  background: #0f2a2c;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.amadi-notice[hidden] {
+  display: none;
+}
+.amadi-ring {
+  width: 126px;
+  height: 126px;
+  margin-bottom: 44px;
+}
+.amadi-ring circle {
+  fill: none;
+  stroke-width: 9;
+}
+.amadi-ring .amadi-ring-bg {
+  stroke: rgba(255, 255, 255, 0.12);
+}
+.amadi-ring .amadi-ring-fg {
+  stroke: #9fe3d2;
+  stroke-linecap: round;
+  stroke-dasharray: 339.3;
+  stroke-dashoffset: 339.3;
+  transform: rotate(-90deg);
+  transform-origin: 63px 63px;
+}
+.amadi-notice.amadi-running .amadi-ring-fg {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 5s linear;
+}
+.amadi-notice-title {
+  font-size: 66px;
+  font-weight: 500;
+  margin-bottom: 32px;
+}
+.amadi-notice-text {
+  max-width: 1140px;
+  font-size: 42px;
+  line-height: 1.45;
+  color: #9fe3d2;
+}

@@ -209,10 +209,10 @@
 
   // ---------------------------------------------------------------- build the screen
   var amadi, photoA, photoB, front, dearEl, roomEl, welcomeEl, timeEl, ampmEl, dateEl, weatherEl;
-  var tickerText, dockEl, settingsEl, pressEl;
+  var tickerText, dockEl, settingsEl, pressEl, noticeEl, noticeTitle, noticeTimer = null;
   var tiles = [],
     focused = 0,
-    mode = 'welcome', // welcome | home | settings | off
+    mode = 'welcome', // welcome | home | settings | notice | off
     wallIndex = 0,
     guest = load('amadi.guest', { room: '', name: '' }),
     ticker = load('amadi.ticker', []),
@@ -282,6 +282,27 @@
 
     pressEl = el('div', 'amadi-press', 'Press any button to continue');
     amadi.appendChild(pressEl);
+
+    noticeEl = el('div', 'amadi-notice');
+    noticeEl.hidden = true;
+    var svgNs = 'http://www.w3.org/2000/svg';
+    var ring = doc.createElementNS(svgNs, 'svg');
+    ring.setAttribute('class', 'amadi-ring');
+    ring.setAttribute('viewBox', '0 0 126 126');
+    ['amadi-ring-bg', 'amadi-ring-fg'].forEach(function (c) {
+      var circle = doc.createElementNS(svgNs, 'circle');
+      circle.setAttribute('class', c);
+      circle.setAttribute('cx', '63');
+      circle.setAttribute('cy', '63');
+      circle.setAttribute('r', '54');
+      ring.appendChild(circle);
+    });
+    noticeEl.appendChild(ring);
+    noticeTitle = el('div', 'amadi-notice-title');
+    noticeEl.appendChild(noticeTitle);
+    noticeEl.appendChild(el('div', 'amadi-notice-text',
+      'Watch your favourite content by signing in to your account. Please remember to sign out before you check out.'));
+    amadi.appendChild(noticeEl);
 
     settingsEl = el('div', 'amadi-settings');
     settingsEl.hidden = true;
@@ -485,7 +506,27 @@
       t.el.classList.toggle('amadi-focus', k === focused && mode === 'home');
     });
   }
+  // Shows "Opening <app>" with the sign-in notice for 5 seconds, then starts the app.
   function launch(t) {
+    if (mode === 'notice') return;
+    mode = 'notice';
+    noticeTitle.textContent = 'Opening ' + t.slot.label;
+    noticeEl.classList.remove('amadi-running');
+    noticeEl.hidden = false;
+    void noticeEl.offsetWidth; // restart the ring animation
+    noticeEl.classList.add('amadi-running');
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(function () {
+      startApp(t);
+      // Back to the home screen underneath once the app has had time to open.
+      setTimeout(function () {
+        noticeEl.hidden = true;
+        noticeEl.classList.remove('amadi-running');
+        if (mode === 'notice') mode = 'home';
+      }, 1500);
+    }, 5000);
+  }
+  function startApp(t) {
     var id = t.app ? t.app.id : t.slot.ids[0];
     luna('luna://com.webos.applicationManager/launch', { id: id, params: {} }, function (r) {
       if (r.returnValue === false && root.HomeAppControls && root.HomeAppControls.launch)
@@ -596,6 +637,7 @@
     event.stopPropagation();
     if (event.stopImmediatePropagation) event.stopImmediatePropagation();
     if (event.repeat && mode === 'welcome') return;
+    if (mode === 'notice') return;
     if (mode === 'settings') {
       settingsKey(key);
       return;
