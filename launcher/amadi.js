@@ -49,11 +49,11 @@
   // Dock: these apps only, in this order. Matched by the app's name on the TV, then by
   // its usual webOS app ID.
   var DOCK = [
-    { label: 'Netflix', names: ['netflix'], ids: ['netflix'] },
-    { label: 'YouTube', names: ['youtube'], ids: ['youtube.leanback.v4'] },
-    { label: 'Prime Video', names: ['prime video', 'amazon prime'], ids: ['amazon'] },
-    { label: 'Apple TV', names: ['apple tv'], ids: ['com.apple.appletv'] },
-    { label: 'LG Channels', names: ['lg channels'], ids: ['com.webos.app.lgchannels'] }
+    { label: 'Netflix', icon: 'amadi/icons/netflix.png', names: ['netflix'], ids: ['netflix'] },
+    { label: 'YouTube', icon: 'amadi/icons/youtube.png', names: ['youtube'], ids: ['youtube.leanback.v4'] },
+    { label: 'Prime Video', icon: 'amadi/icons/primevideo.png', names: ['prime video', 'amazon prime'], ids: ['amazon'] },
+    { label: 'Apple TV', icon: 'amadi/icons/appletv.png', names: ['apple tv'], ids: ['com.apple.appletv'] },
+    { label: 'LG Channels', icon: 'amadi/icons/lgchannels.png', names: ['lg channels'], ids: ['com.webos.app.lgchannels'] }
   ];
   var KEY_OK = 13,
     KEY_BACK = 461,
@@ -280,7 +280,7 @@
     dockEl = el('div', 'amadi-dock amadi-ui');
     DOCK.forEach(function (slot) {
       var t = el('div', 'amadi-tile amadi-missing');
-      t.appendChild(el('span', '', slot.label));
+      tileFace(t, slot);
       dockEl.appendChild(t);
       tiles.push({ slot: slot, el: t, app: null });
     });
@@ -398,17 +398,33 @@
     if (doc.hidden || mode === 'off') return;
     wallIndex = (wallIndex + 1) % WALLPAPERS.length;
     var back = front === photoA ? photoB : photoA;
-    setPhoto(back, wallIndex);
     var img = back.children[0];
+    var done = false;
+    var fallback = null;
     var show = function () {
+      if (done) return;
+      done = true;
+      clearTimeout(fallback);
+      img.onload = img.onerror = null;
       back.style.opacity = '1';
       front.style.opacity = '0';
       // Keep the new photo on top while the old one fades out.
       amadi.insertBefore(front, back);
       front = back;
     };
+    // Handlers go on before the new src. On the TV's old engine a photo that is already
+    // cached (every photo after the first round) can finish loading without a load event
+    // reaching a handler added afterwards, which stopped the rotation after one round.
+    img.onload = show;
+    img.onerror = function () {
+      // A photo that will not load is skipped; the current one stays until the next turn.
+      done = true;
+      clearTimeout(fallback);
+      img.onload = img.onerror = null;
+    };
+    setPhoto(back, wallIndex);
     if (img.complete) show();
-    else img.onload = show;
+    else fallback = setTimeout(show, 5000);
   }
   function defaultTicker() {
     return [
@@ -513,6 +529,17 @@
       return a && a.id && !a.input;
     });
   }
+  // Amadi's own 512x360 tile artwork, filling the tile; the name if the file is missing.
+  function tileFace(t, slot) {
+    var img = el('img');
+    img.alt = slot.label;
+    img.onerror = function () {
+      t.innerHTML = '';
+      t.appendChild(el('span', '', slot.label));
+    };
+    img.src = slot.icon;
+    t.appendChild(img);
+  }
   function resolveDock() {
     var apps = allApps();
     tiles.forEach(function (t) {
@@ -524,21 +551,8 @@
       apps.forEach(function (a) {
         if (!found && t.slot.ids.indexOf(a.id) >= 0) found = a;
       });
-      if (found && (!t.app || t.app.id !== found.id || t.app.icon !== found.icon)) {
-        t.app = found;
-        t.el.innerHTML = '';
-        if (found.iconColor) t.el.style.background = found.iconColor;
-        if (found.icon) {
-          var img = el('img');
-          img.src = found.icon;
-          img.alt = t.slot.label;
-          img.onerror = function () {
-            t.el.innerHTML = '';
-            t.el.appendChild(el('span', '', t.slot.label));
-          };
-          t.el.appendChild(img);
-        } else t.el.appendChild(el('span', '', t.slot.label));
-      }
+      // The tile shows Amadi's own artwork; the TV's app is only needed to launch it.
+      if (found) t.app = found;
       t.el.classList.toggle('amadi-missing', !t.app);
     });
   }

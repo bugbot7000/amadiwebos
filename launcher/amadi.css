@@ -265,7 +265,7 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: #1d1d1f;
+  background: #212121;
   border: 5px solid transparent;
   transition: transform 0.18s ease-out;
 }
@@ -273,16 +273,14 @@
   margin-right: 0;
 }
 .amadi-tile img {
-  max-width: 62%;
-  max-height: 70%;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .amadi-tile span {
   font-size: 36px;
   font-weight: 500;
 }
-/* Focus outline fades smoothly between white and black, so it shows on white icons too.
-   -webkit- copies are for the TV's older browser engine. */
 /* Tiles slide up from the bottom one by one as the home screen appears. */
 #amadi.amadi-home .amadi-tile {
   opacity: 1;
@@ -301,18 +299,9 @@
 #amadi.amadi-home .amadi-tile.amadi-focus {
   transform: translateY(-16px) scale(1.16);
 }
+/* Selected tile: solid white outline. */
 .amadi-tile.amadi-focus {
   border-color: #fff;
-  -webkit-animation: amadi-ring 1.6s ease-in-out infinite alternate;
-  animation: amadi-ring 1.6s ease-in-out infinite alternate;
-}
-@-webkit-keyframes amadi-ring {
-  from { border-color: #fff; }
-  to { border-color: #000; }
-}
-@keyframes amadi-ring {
-  from { border-color: #fff; }
-  to { border-color: #000; }
 }
 
 .amadi-tile.amadi-missing {
