@@ -37,10 +37,25 @@
   box-sizing: border-box;
 }
 
-/* Photos: each slot holds the sharp photo and its pre-blurred copy. */
+/* Motion rules: everything below animates transform or opacity only (cheap for slow TV
+   chips). The welcome is the base state; #amadi.amadi-home is the home screen. Transitions
+   run only while #amadi.amadi-intro is set (the change from welcome to home), so other
+   changes snap. Hidden home parts sit off screen on the welcome, not faded out. */
+
+/* Photos drift slowly; each slot holds the sharp photo and its pre-blurred copy. */
+.amadi-kb {
+  position: absolute;
+  inset: 0;
+  -webkit-animation: amadi-kb 30s ease-in-out infinite alternate;
+  animation: amadi-kb 30s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@-webkit-keyframes amadi-kb { to { -webkit-transform: scale(1.07) translate(-1.5%, -1%); } }
+@keyframes amadi-kb { to { transform: scale(1.07) translate(-1.5%, -1%); } }
 .amadi-photo {
   position: absolute;
   inset: 0;
+  transform: scale(1.12);
   transition: opacity 2s ease-in-out;
 }
 .amadi-photo img {
@@ -50,262 +65,435 @@
   height: 100%;
   object-fit: cover;
 }
-.amadi-photo .amadi-blur {
-  transition: opacity 1.6s ease-in-out;
+#amadi.amadi-home .amadi-photo {
+  transform: none;
 }
 #amadi.amadi-home .amadi-photo .amadi-blur {
   opacity: 0;
+}
+#amadi.amadi-intro .amadi-photo {
+  transition: opacity 2s ease-in-out, transform 1.8s cubic-bezier(0.16, 1, 0.3, 1);
+}
+#amadi.amadi-intro .amadi-photo .amadi-blur {
+  transition: opacity 1.2s ease;
 }
 .amadi-tint {
   position: absolute;
   inset: 0;
   background: rgba(15, 42, 44, 0.38);
-  transition: background 1.6s ease-in-out;
 }
 #amadi.amadi-home .amadi-tint {
-  background: rgba(15, 42, 44, 0.18);
+  opacity: 0;
 }
+#amadi.amadi-intro .amadi-tint {
+  transition: opacity 1.2s ease;
+}
+/* Home shading: warm on the left behind the text, dark at the bottom behind the apps. */
 .amadi-scrim-top,
 .amadi-scrim-bottom {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset: 0;
   opacity: 0;
-  transition: opacity 1.6s ease-in-out;
 }
 .amadi-scrim-top {
-  top: 0;
-  height: 380px;
-  background: linear-gradient(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0));
+  background: linear-gradient(90deg, rgba(20, 10, 4, 0.6) 0%, rgba(20, 10, 4, 0) 55%);
 }
 .amadi-scrim-bottom {
-  bottom: 0;
-  height: 520px;
-  background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.4));
+  background: linear-gradient(rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.85) 100%);
 }
 #amadi.amadi-home .amadi-scrim-top,
 #amadi.amadi-home .amadi-scrim-bottom {
   opacity: 1;
 }
+#amadi.amadi-intro .amadi-scrim-top,
+#amadi.amadi-intro .amadi-scrim-bottom {
+  transition: opacity 1.2s ease;
+}
 
-/* Greeting lines are placed at their home-screen spot (top right); on the welcome
-   amadi.js moves and enlarges them to the centre with a transform, and the change
-   to home animates that transform away. */
-.amadi-line {
+/* Clock: large, with a blinking colon; digits drop in one by one. */
+.amadi-clock {
   position: absolute;
-  right: 72px;
+  left: 104px;
+  top: 84px;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.4);
+}
+.amadi-time-row {
   white-space: nowrap;
-  transform-origin: 100% 0;
-  transition: transform 1.6s cubic-bezier(0.65, 0, 0.35, 1);
-  will-change: transform;
-  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.45);
 }
-.amadi-dear {
-  top: 52px;
-  font-family: 'Amadi Serif', serif;
-  font-weight: 500;
-  font-size: 58px;
-  line-height: 1.2;
+.amadi-time {
+  font-size: 210px;
+  font-weight: 400;
+  line-height: 0.9;
+  letter-spacing: -6px;
 }
-.amadi-room {
-  font-weight: 500;
+.amadi-dg {
+  display: inline-block;
+  transform: translateY(-380px) rotate(-12deg);
+}
+.amadi-colon {
+  -webkit-animation: amadi-blink 1s steps(1) infinite;
+  animation: amadi-blink 1s steps(1) infinite;
+}
+@-webkit-keyframes amadi-blink { 50% { opacity: 0.15; } }
+@keyframes amadi-blink { 50% { opacity: 0.15; } }
+.amadi-ampm {
+  display: inline-block;
+  margin-left: 18px;
+  font-size: 52px;
+  opacity: 0.9;
+  transform: scale(0);
+}
+.amadi-dateline {
+  margin-top: 14px;
+  padding-left: 8px;
   font-size: 42px;
-  line-height: 1.2;
-  opacity: 0;
-  transition: opacity 0.9s ease-in-out 0.9s;
+  white-space: nowrap;
+  transform: translateX(-1000px);
 }
-#amadi.amadi-home .amadi-room {
-  opacity: 1;
+.amadi-sep,
+.amadi-weather {
+  opacity: 0.8;
 }
+.amadi-wifi {
+  position: absolute;
+  right: 96px;
+  top: 64px;
+  fill: #fff;
+  transform: translateX(260px);
+}
+#amadi.amadi-home .amadi-dg,
+#amadi.amadi-home .amadi-ampm,
+#amadi.amadi-home .amadi-dateline,
+#amadi.amadi-home .amadi-wifi {
+  transform: none;
+}
+#amadi.amadi-intro .amadi-dg { transition: transform 0.9s cubic-bezier(0.34, 1.55, 0.5, 1); }
+#amadi.amadi-intro .amadi-ampm { transition: transform 0.6s cubic-bezier(0.34, 1.8, 0.5, 1) 1.15s; }
+#amadi.amadi-intro .amadi-dateline { transition: transform 1s cubic-bezier(0.2, 1.1, 0.3, 1) 0.95s; }
+#amadi.amadi-intro .amadi-wifi { transition: transform 0.8s cubic-bezier(0.2, 1.1, 0.3, 1) 1.7s; }
+
+/* Room line with a gold rule that draws out. */
+.amadi-room {
+  position: absolute;
+  left: 112px;
+  top: 420px;
+  font-size: 24px;
+  letter-spacing: 3px;
+  color: #f3d9a4;
+  white-space: nowrap;
+  transform: translateX(-600px);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+.amadi-rule {
+  display: inline-block;
+  width: 140px;
+  height: 2px;
+  margin-left: 18px;
+  vertical-align: middle;
+  background: #f3d9a4;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+#amadi.amadi-home .amadi-room,
+#amadi.amadi-home .amadi-rule {
+  transform: none;
+}
+#amadi.amadi-intro .amadi-room { transition: transform 0.9s cubic-bezier(0.2, 1.1, 0.3, 1) 0.85s; }
+#amadi.amadi-intro .amadi-rule { transition: transform 0.9s cubic-bezier(0.16, 1, 0.3, 1) 1.25s; }
+
+/* Greeting and welcome line: placed at their home spot; amadi.js moves and enlarges them to
+   the centre for the welcome (inline transform), and the intro glides them back. */
+.amadi-greet,
 .amadi-welcome {
   position: absolute;
-  left: 0;
-  right: 0;
-  text-align: center;
+  left: 112px;
+  white-space: nowrap;
+  transform-origin: 0 0;
   font-family: 'Amadi Serif', serif;
   font-weight: 500;
-  font-size: 64px;
-  line-height: 1.3;
-  transition: opacity 0.7s ease-in-out;
-  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.35);
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.4);
 }
-#amadi.amadi-home .amadi-welcome {
-  opacity: 0;
+.amadi-greet {
+  top: 470px;
+  font-size: 84px;
+  line-height: 1.3em;
 }
+.amadi-welcome {
+  top: 594px;
+  font-size: 34px;
+  line-height: 1.2;
+  opacity: 0.95;
+}
+#amadi.amadi-intro .amadi-greet {
+  transition: transform 1.6s cubic-bezier(0.45, 0, 0.15, 1);
+  will-change: transform;
+}
+#amadi.amadi-intro .amadi-welcome {
+  transition: transform 1.6s cubic-bezier(0.45, 0, 0.15, 1) 0.06s;
+  will-change: transform;
+}
+/* One masked line: "Dear <name>," and the greeting stacked in the same spot. */
+.amadi-mask {
+  height: 1.3em;
+  padding-right: 0.2em;
+  overflow: hidden;
+  transform-origin: 30% 50%;
+  -webkit-animation: amadi-breathe 4s ease-in-out infinite;
+  animation: amadi-breathe 4s ease-in-out infinite;
+}
+#amadi.amadi-home .amadi-mask {
+  -webkit-animation: none;
+  animation: none;
+}
+@-webkit-keyframes amadi-breathe { 50% { -webkit-transform: scale(1.02); } }
+@keyframes amadi-breathe { 50% { transform: scale(1.02); } }
+.amadi-stack {
+  display: grid;
+  justify-items: start;
+}
+.amadi-dearline,
+.amadi-greetline {
+  grid-area: 1 / 1;
+  white-space: pre;
+}
+.amadi-ca,
+.amadi-cb {
+  display: inline-block;
+}
+.amadi-it {
+  font-style: italic;
+}
+.amadi-cb {
+  transform: translateY(1.3em);
+}
+#amadi.amadi-home .amadi-ca {
+  transform: translateY(-1.3em);
+}
+#amadi.amadi-home .amadi-cb {
+  transform: none;
+}
+#amadi.amadi-intro .amadi-ca { transition: transform 0.5s cubic-bezier(0.55, 0, 0.8, 0.2); }
+#amadi.amadi-intro .amadi-cb { transition: transform 0.75s cubic-bezier(0.2, 0.9, 0.25, 1); }
+
 .amadi-press {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 70px;
+  bottom: 80px;
   text-align: center;
-  font-size: 30px;
-  animation: amadi-pulse 2.8s ease-in-out infinite;
+  font-size: 28px;
+  opacity: 0.65;
+  -webkit-animation: amadi-bob 1.6s ease-in-out infinite;
+  animation: amadi-bob 1.6s ease-in-out infinite;
 }
+@-webkit-keyframes amadi-bob { 50% { -webkit-transform: translateY(-10px); } }
+@keyframes amadi-bob { 50% { transform: translateY(-10px); } }
 #amadi.amadi-home .amadi-press {
-  display: none;
+  -webkit-animation: none;
+  animation: none;
+  transform: translateY(260px);
 }
-@keyframes amadi-pulse {
-  0%,
-  100% {
-    opacity: 0.25;
-  }
-  50% {
-    opacity: 0.95;
-  }
+#amadi.amadi-intro .amadi-press {
+  transition: transform 0.45s cubic-bezier(0.5, 0, 0.75, 0);
 }
 
-/* Home screen parts: hidden on the welcome, slide/fade in after it. */
-.amadi-ui {
-  opacity: 0;
-  transition:
-    opacity 1s ease-out,
-    transform 1.2s cubic-bezier(0.22, 1, 0.36, 1);
-}
-#amadi.amadi-home .amadi-ui {
-  opacity: 1;
-  transform: none !important;
-}
-.amadi-clock {
-  position: absolute;
-  left: 72px;
-  top: 52px;
-  transform: translateX(-60px);
-  transition-delay: 0.35s;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
-}
-.amadi-time {
-  font-size: 120px;
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: -1px;
-}
-.amadi-ampm {
-  font-size: 52px;
-  margin-left: 10px;
-}
-.amadi-date {
-  font-size: 34px;
-  margin-top: 12px;
-  opacity: 0.92;
-}
-.amadi-weather {
-  font-size: 34px;
-  margin-top: 10px;
-  opacity: 0.92;
-}
+/* Rotating tip under the greeting. */
 .amadi-ticker {
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 630px;
-  text-align: center;
-  font-size: 42px;
-  font-weight: 500;
-  transform: translateY(20px);
-  transition-delay: 0.9s;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5);
+  left: 112px;
+  top: 662px;
+  font-size: 28px;
+  white-space: nowrap;
+  transform: translateX(-1300px);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+}
+#amadi.amadi-home .amadi-ticker {
+  transform: none;
+}
+#amadi.amadi-intro .amadi-ticker {
+  transition: transform 1s cubic-bezier(0.2, 1.15, 0.3, 1) 1.7s;
 }
 .amadi-ticker-text {
   transition: opacity 0.7s ease-in-out;
 }
 .amadi-ticker-icon {
   display: inline-block;
-  width: 46px;
-  height: 46px;
-  margin-right: 20px;
-  vertical-align: -9px;
+  width: 32px;
+  height: 32px;
+  margin-right: 14px;
+  vertical-align: -6px;
 }
 .amadi-ticker-icon svg {
   width: 100%;
   height: 100%;
-  fill: #fff;
-  -webkit-filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
+  fill: #f3d9a4;
 }
-/* Page dots under the tip: the current one bright. */
+.amadi-ticker-msg {
+  opacity: 0.92;
+}
+/* Page dots after the tip: the current one bright. */
 .amadi-ticker-dots {
-  margin-top: 14px;
-  height: 13px;
-  line-height: 0;
+  margin-left: 22px;
 }
 .amadi-ticker-dots i {
   display: inline-block;
-  width: 13px;
-  height: 13px;
-  margin: 0 6px;
+  width: 9px;
+  height: 9px;
+  margin: 0 5px;
+  vertical-align: middle;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.38);
-  -webkit-transition: background 0.4s;
+  background: rgba(255, 255, 255, 0.35);
   transition: background 0.4s;
 }
 .amadi-ticker-dots i.on {
   background: #fff;
 }
+
+/* App row. Each tile: a 300x169 face (artwork) and a faint reflection under it. */
 .amadi-dock {
   position: absolute;
-  left: 170px;
-  right: 170px;
-  bottom: 56px;
-  height: 250px;
-  padding: 30px;
-  border-radius: 34px;
-  background: rgba(255, 255, 255, 0.22);
-  border: 2px solid rgba(255, 255, 255, 0.32);
-  display: flex;
-  transform: translateY(80px);
-  transition-delay: 0.55s;
+  left: 112px;
+  top: 762px;
+  width: 1700px;
+  height: 260px;
+  -webkit-perspective: 1200px;
+  perspective: 1200px;
 }
+.amadi-tw,
+.amadi-glow-wrap,
+.amadi-label-wrap {
+  position: absolute;
+  top: 0;
+  transform: translateY(470px) rotateX(40deg) scale(0.85);
+  transform-origin: 50% 100%;
+}
+.amadi-glow-wrap,
+.amadi-label-wrap {
+  left: 0;
+  transform: translateY(470px);
+}
+#amadi.amadi-home .amadi-tw,
+#amadi.amadi-home .amadi-glow-wrap,
+#amadi.amadi-home .amadi-label-wrap {
+  transform: none;
+}
+#amadi.amadi-intro .amadi-tw,
+#amadi.amadi-intro .amadi-glow-wrap,
+#amadi.amadi-intro .amadi-label-wrap {
+  transition: transform 0.8s cubic-bezier(0.34, 1.5, 0.5, 1);
+  will-change: transform;
+}
+#amadi.amadi-intro .amadi-t1,
+#amadi.amadi-intro .amadi-glow-wrap,
+#amadi.amadi-intro .amadi-label-wrap { transition-delay: 1s; }
+#amadi.amadi-intro .amadi-t2 { transition-delay: 1.09s; }
+#amadi.amadi-intro .amadi-t3 { transition-delay: 1.18s; }
+#amadi.amadi-intro .amadi-t4 { transition-delay: 1.27s; }
+#amadi.amadi-intro .amadi-t5 { transition-delay: 1.36s; }
 .amadi-tile {
-  flex: 1 1 0;
-  margin-right: 48px;
-  opacity: 0;
-  transform: translateY(90px);
-  border-radius: 22px;
+  width: 300px;
+  transform-origin: 50% 169px;
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.amadi-face {
+  position: relative;
+  width: 300px;
+  height: 169px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #212121;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-  background: #212121;
-  border: 5px solid transparent;
-  transition: transform 0.18s ease-out;
 }
-.amadi-tile:last-child {
-  margin-right: 0;
-}
-.amadi-tile img {
+.amadi-face img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-.amadi-tile span {
-  font-size: 36px;
+.amadi-face span {
+  font-size: 30px;
   font-weight: 500;
 }
-/* Tiles slide up from the bottom one by one as the home screen appears. */
-#amadi.amadi-home .amadi-tile {
-  opacity: 1;
-  transform: none;
+.amadi-tile.amadi-focus .amadi-face {
+  outline: 4px solid #fff;
+  outline-offset: 4px;
 }
-#amadi.amadi-intro .amadi-tile {
-  transition:
-    opacity 0.45s ease-out,
-    transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+.amadi-rf {
+  width: 300px;
+  height: 60px;
+  margin-top: 8px;
+  border-radius: 16px;
+  overflow: hidden;
+  opacity: 0.18;
+  transform: scaleY(-1);
+  -webkit-mask-image: linear-gradient(0deg, #000, transparent);
+  mask-image: linear-gradient(0deg, #000, transparent);
 }
-#amadi.amadi-intro .amadi-tile:nth-child(1) { transition-delay: 0.75s; }
-#amadi.amadi-intro .amadi-tile:nth-child(2) { transition-delay: 0.9s; }
-#amadi.amadi-intro .amadi-tile:nth-child(3) { transition-delay: 1.05s; }
-#amadi.amadi-intro .amadi-tile:nth-child(4) { transition-delay: 1.2s; }
-#amadi.amadi-intro .amadi-tile:nth-child(5) { transition-delay: 1.35s; }
-#amadi.amadi-home .amadi-tile.amadi-focus {
-  transform: translateY(-16px) scale(1.16);
+.amadi-rf img {
+  display: block;
+  width: 100%;
+  height: 169px;
+  margin-top: -109px;
+  object-fit: cover;
 }
-/* Selected tile: solid white outline. */
-.amadi-tile.amadi-focus {
-  border-color: #fff;
+.amadi-tile.amadi-focus .amadi-rf {
+  opacity: 0;
 }
-
-.amadi-tile.amadi-missing {
+.amadi-tile.amadi-missing .amadi-face {
   opacity: 0.45;
+}
+/* Shine across the selected tile every few seconds. */
+.amadi-shine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 45%;
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0));
+  transform: translateX(-150%) skewX(-18deg);
+}
+#amadi.amadi-home .amadi-focus .amadi-shine {
+  -webkit-animation: amadi-shine 5s cubic-bezier(0.5, 0, 0.2, 1) 2.1s infinite;
+  animation: amadi-shine 5s cubic-bezier(0.5, 0, 0.2, 1) 2.1s infinite;
+}
+@-webkit-keyframes amadi-shine {
+  0% { -webkit-transform: translateX(-150%) skewX(-18deg); }
+  22%, 100% { -webkit-transform: translateX(330%) skewX(-18deg); }
+}
+@keyframes amadi-shine {
+  0% { transform: translateX(-150%) skewX(-18deg); }
+  22%, 100% { transform: translateX(330%) skewX(-18deg); }
+}
+/* Soft glow behind the selected tile (a gradient layer that grows, not an animated shadow). */
+.amadi-glow {
+  position: absolute;
+  left: -40px;
+  top: -78px;
+  width: 448px;
+  height: 287px;
+  border-radius: 60px;
+  background: radial-gradient(closest-side, rgba(243, 217, 164, 0.5), rgba(243, 217, 164, 0));
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+#amadi.amadi-home .amadi-glow-wrap {
+  -webkit-animation: amadi-glow 2.4s ease-in-out 2s infinite;
+  animation: amadi-glow 2.4s ease-in-out 2s infinite;
+}
+@-webkit-keyframes amadi-glow { 50% { opacity: 0.55; } }
+@keyframes amadi-glow { 50% { opacity: 0.55; } }
+/* App name under the selected tile. */
+.amadi-label {
+  position: absolute;
+  left: 0;
+  top: 187px;
+  width: 368px;
+  text-align: center;
+  font-size: 28px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
 /* Staff settings (opened with 2580). */

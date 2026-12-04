@@ -1,7 +1,10 @@
 /* Amadi Beach Front Resort home screen for Clean Your TV (webOS).
- * Drawn over the Clean Your TV launcher: welcome screen with the guest's name on a
- * blurred photo, then (any button) the home screen with clock, weather, room number,
- * rotating info line and a five-app dock. Staff settings: press 2580.
+ * Drawn over the Clean Your TV launcher: welcome screen ("Dear <first name>,") on a
+ * blurred photo, then (any button) the home screen: large clock with a blinking colon,
+ * date and weather, a time-of-day greeting, room number, rotating tip and a row of five
+ * apps. The welcome turns into the home screen by moving and scaling (no fades); every
+ * animation uses transform or opacity only, so it stays smooth on slow TV chips.
+ * Staff settings: press 2580.
  * Same behaviour and sheet as the Amadi Android launcher (bugbot7000/tvLauncher). */
 (function (root) {
   'use strict';
@@ -208,7 +211,8 @@
   }
 
   // ---------------------------------------------------------------- build the screen
-  var amadi, photoA, photoB, front, dearEl, roomEl, welcomeEl, timeEl, ampmEl, dateEl, weatherEl;
+  var amadi, kbEl, photoA, photoB, front, roomEl, roomText, greetEl, dearLine, greetLine, welcomeEl;
+  var timeEl, ampmEl, dateEl, sepEl, weatherEl, wifiEl, labelEl, labelWrap, glowWrap;
   var tickerText, tickerIcon, tickerMsg, tickerDots, dockEl, settingsEl, pressEl, noticeEl, noticeTitle, noticeTimer = null;
   var tiles = [],
     focused = 0,
@@ -232,58 +236,120 @@
     slot.children[1].src = base + '_blur.jpg';
   }
 
+  var SVG = 'http://www.w3.org/2000/svg';
+  function svgIcon(cls, size, paths) {
+    var svg = doc.createElementNS(SVG, 'svg');
+    svg.setAttribute('class', cls);
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', size);
+    svg.setAttribute('height', size);
+    paths.forEach(function (d) {
+      var p = doc.createElementNS(SVG, 'path');
+      p.setAttribute('d', d);
+      svg.appendChild(p);
+    });
+    return svg;
+  }
+
   function build() {
     amadi = el('div');
     amadi.id = 'amadi';
+    // Photos sit in a slowly drifting layer (Ken Burns); each slot holds sharp + pre-blurred.
+    kbEl = el('div', 'amadi-kb');
     photoA = photoSlot();
     photoB = photoSlot();
     photoB.style.opacity = '0';
-    amadi.appendChild(photoA);
-    amadi.appendChild(photoB);
+    kbEl.appendChild(photoA);
+    kbEl.appendChild(photoB);
+    amadi.appendChild(kbEl);
     front = photoA;
     setPhoto(photoA, wallIndex);
     amadi.appendChild(el('div', 'amadi-tint'));
     amadi.appendChild(el('div', 'amadi-scrim-top'));
     amadi.appendChild(el('div', 'amadi-scrim-bottom'));
 
-    var clock = el('div', 'amadi-clock amadi-ui');
-    var timeRow = el('div');
+    // Clock: each character in its own span (they drop in one by one); blinking colon.
+    var clock = el('div', 'amadi-clock');
+    var timeRow = el('div', 'amadi-time-row');
     timeEl = el('span', 'amadi-time');
     ampmEl = el('span', 'amadi-ampm');
     timeRow.appendChild(timeEl);
     timeRow.appendChild(ampmEl);
     clock.appendChild(timeRow);
-    dateEl = el('div', 'amadi-date');
-    weatherEl = el('div', 'amadi-weather');
-    clock.appendChild(dateEl);
-    clock.appendChild(weatherEl);
+    var dateRow = el('div', 'amadi-dateline');
+    dateEl = el('span', 'amadi-date');
+    sepEl = el('span', 'amadi-sep', '\u00a0\u00a0\u00b7\u00a0\u00a0');
+    weatherEl = el('span', 'amadi-weather');
+    dateRow.appendChild(dateEl);
+    dateRow.appendChild(sepEl);
+    dateRow.appendChild(weatherEl);
+    clock.appendChild(dateRow);
     amadi.appendChild(clock);
 
-    dearEl = el('div', 'amadi-line amadi-dear');
-    roomEl = el('div', 'amadi-line amadi-room');
+    wifiEl = svgIcon('amadi-wifi', 36, [TIP_ICONS.wifi]);
+    amadi.appendChild(wifiEl);
+
+    // Room line, greeting and the welcome line. The greeting and welcome line are placed
+    // at their home spot (left); on the welcome amadi.js moves and enlarges them to the
+    // centre with a transform. Inside the greeting, "Dear <name>," and the time-of-day
+    // greeting share one masked line; their letters rise out and in one by one.
+    roomEl = el('div', 'amadi-room');
+    roomText = el('span', 'amadi-room-text');
+    roomEl.appendChild(roomText);
+    roomEl.appendChild(el('span', 'amadi-rule'));
+    amadi.appendChild(roomEl);
+    greetEl = el('div', 'amadi-greet');
+    var mask = el('div', 'amadi-mask');
+    var stack = el('div', 'amadi-stack');
+    dearLine = el('span', 'amadi-dearline');
+    greetLine = el('span', 'amadi-greetline');
+    stack.appendChild(dearLine);
+    stack.appendChild(greetLine);
+    mask.appendChild(stack);
+    greetEl.appendChild(mask);
+    amadi.appendChild(greetEl);
     welcomeEl = el('div', 'amadi-welcome');
     amadi.appendChild(welcomeEl);
-    amadi.appendChild(dearEl);
-    amadi.appendChild(roomEl);
 
-    var tick = el('div', 'amadi-ticker amadi-ui');
+    var tick = el('div', 'amadi-ticker');
     tickerText = el('div', 'amadi-ticker-text');
     tickerIcon = el('span', 'amadi-ticker-icon');
     tickerMsg = el('span', 'amadi-ticker-msg');
+    tickerDots = el('span', 'amadi-ticker-dots');
     tickerText.appendChild(tickerIcon);
     tickerText.appendChild(tickerMsg);
-    tickerDots = el('div', 'amadi-ticker-dots');
+    tickerText.appendChild(tickerDots);
     tick.appendChild(tickerText);
-    tick.appendChild(tickerDots);
     amadi.appendChild(tick);
 
-    dockEl = el('div', 'amadi-dock amadi-ui');
-    DOCK.forEach(function (slot) {
+    // App row: the selected app grows, gets a white outline, a soft glow behind it, a shine
+    // and its name underneath; the others show a faint reflection.
+    dockEl = el('div', 'amadi-dock');
+    glowWrap = el('div', 'amadi-glow-wrap');
+    glowWrap.appendChild(el('div', 'amadi-glow'));
+    dockEl.appendChild(glowWrap);
+    DOCK.forEach(function (slot, i) {
+      var wrap = el('div', 'amadi-tw amadi-t' + (i + 1));
+      wrap.style.left = i * TILE_STEP + 'px';
       var t = el('div', 'amadi-tile amadi-missing');
-      tileFace(t, slot);
-      dockEl.appendChild(t);
+      var face = el('div', 'amadi-face');
+      tileFace(face, slot);
+      face.appendChild(el('div', 'amadi-shine'));
+      t.appendChild(face);
+      var rf = el('div', 'amadi-rf');
+      var ri = el('img');
+      ri.alt = '';
+      ri.src = slot.icon;
+      rf.appendChild(ri);
+      t.appendChild(rf);
+      wrap.appendChild(t);
+      dockEl.appendChild(wrap);
       tiles.push({ slot: slot, el: t, app: null });
     });
+    labelWrap = el('div', 'amadi-label-wrap');
+    labelEl = el('div', 'amadi-label');
+    labelWrap.appendChild(labelEl);
+    dockEl.appendChild(labelWrap);
     amadi.appendChild(dockEl);
 
     pressEl = el('div', 'amadi-press', 'Press any button to continue');
@@ -325,31 +391,70 @@
   }
 
   // ---------------------------------------------------------------- greeting
-  function renderGreeting() {
+  var GREET_SIZE = 84, GREET_MAX_W = 1700;
+  function partOfDay(d) {
+    var h = d.getHours();
+    return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  }
+  function firstName() {
     var room = get('room');
     var name = guest && guest.room === room ? guest.name : '';
-    dearEl.textContent = name ? 'Dear ' + name + ',' : '';
-    dearEl.style.display = name ? '' : 'none';
-    roomEl.textContent = room ? 'Room ' + room : '';
-    // Home spot: name on the first line, room under it (room alone when nobody is in).
-    roomEl.style.top = name ? '128px' : '60px';
-    welcomeEl.textContent = 'Welcome to ' + RESORT;
+    return String(name || '').split(/\s+/)[0] || '';
+  }
+  // One span per letter with its own delay, so the letters rise one after another.
+  function letters(box, text, cls, start, step, italicFrom) {
+    box.innerHTML = '';
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charAt(i);
+      var sp = el('span', cls, c === ' ' ? '\u00a0' : c);
+      sp.style.transitionDelay = (start + i * step).toFixed(2) + 's';
+      if (italicFrom >= 0 && i >= italicFrom) sp.className += ' amadi-it';
+      box.appendChild(sp);
+    }
+  }
+  var greetKey = '';
+  function renderGreeting() {
+    var room = get('room');
+    var first = firstName();
+    var part = partOfDay(new Date());
+    var key = room + '|' + first + '|' + part;
+    if (key !== greetKey) {
+      greetKey = key;
+      roomText.textContent = room ? 'ROOM ' + room : '';
+      roomEl.style.display = room ? '' : 'none';
+      letters(dearLine, first ? 'Dear ' + first + ',' : '', 'amadi-ca', 0.35, 0.03, -1);
+      var g = first ? part + ', ' + first : part;
+      letters(greetLine, g, 'amadi-cb', 0.6, 0.04, first ? part.length + 2 : -1);
+      welcomeEl.textContent = 'Welcome to ' + RESORT;
+      fitGreeting();
+    }
     placeGreeting();
   }
-  // Moves the name line to the centre (enlarged) for the welcome; at home it sits top right.
+  // Long names: the greeting gets smaller until it fits the screen.
+  function fitGreeting() {
+    greetEl.style.fontSize = GREET_SIZE + 'px';
+    var w = greetLine.offsetWidth;
+    if (w > GREET_MAX_W) greetEl.style.fontSize = Math.floor((GREET_SIZE * GREET_MAX_W) / w) + 'px';
+  }
+  // Welcome: the greeting and welcome line moved and enlarged to the centre of the screen.
+  // Home: no transform (their home spot, on the left).
   function placeGreeting() {
-    var big = 1.45;
-    var w = dearEl.offsetWidth || 0;
-    var name = dearEl.style.display !== 'none' && dearEl.textContent;
-    // Welcome layout: name centred around y=470, welcome line under it.
-    welcomeEl.style.top = name ? '590px' : '490px';
-    if (mode === 'welcome' && name) {
-      var dx = 960 - (1920 - 72 - (w * big) / 2);
-      var dy = 450 - 52;
-      dearEl.style.transform = 'translate(' + dx + 'px,' + dy + 'px) scale(' + big + ')';
-    } else {
-      dearEl.style.transform = 'none';
+    var t1 = 'none', t2 = 'none';
+    if (mode === 'welcome') {
+      var w1 = dearLine.offsetWidth;
+      var w3 = welcomeEl.offsetWidth;
+      var s2 = 1.6;
+      if (w1) {
+        var s1 = Math.min(1.3, 1720 / w1);
+        t1 = 'translate(' + Math.round((1920 - w1 * s1) / 2 - 112) + 'px,-90px) scale(' + s1.toFixed(3) + ')';
+        t2 = 'translate(' + Math.round((1920 - w3 * s2) / 2 - 112) + 'px,-46px) scale(' + s2 + ')';
+      } else {
+        // Nobody in the room: just the welcome line, in the middle.
+        t2 = 'translate(' + Math.round((1920 - w3 * s2) / 2 - 112) + 'px,-110px) scale(' + s2 + ')';
+      }
     }
+    greetEl.style.webkitTransform = greetEl.style.transform = t1;
+    welcomeEl.style.webkitTransform = welcomeEl.style.transform = t2;
   }
 
   // ---------------------------------------------------------------- clock, weather, photos, ticker
@@ -359,14 +464,24 @@
   function two(n) {
     return (n < 10 ? '0' : '') + n;
   }
-  var counting = false;
+  var lastTime = '';
   function tickClock() {
     var d = new Date();
-    var h = d.getHours() % 12 || 12;
-    var m = d.getMinutes();
-    if (!counting) timeEl.textContent = two(h) + ':' + two(m);
+    var t = (d.getHours() % 12 || 12) + ':' + two(d.getMinutes());
+    if (t !== lastTime) {
+      lastTime = t;
+      timeEl.innerHTML = '';
+      for (var i = 0; i < t.length; i++) {
+        var c = t.charAt(i);
+        var outer = el('span', 'amadi-dg');
+        outer.style.transitionDelay = (0.6 + i * 0.08).toFixed(2) + 's';
+        outer.appendChild(el('span', c === ':' ? 'amadi-colon' : '', c));
+        timeEl.appendChild(outer);
+      }
+    }
     ampmEl.textContent = d.getHours() < 12 ? 'AM' : 'PM';
     dateEl.textContent = DAYS[d.getDay()] + ', ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
+    if (greetEl && partOfDay(d) !== greetKey.split('|')[2]) renderGreeting();
   }
   function describe(c) {
     if (c === 0) return 'Clear';
@@ -384,6 +499,7 @@
   function refreshWeather() {
     if (PREVIEW) {
       weatherEl.textContent = PREVIEW.weather || '';
+      sepEl.style.display = weatherEl.textContent ? '' : 'none';
       return;
     }
     var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(get('lat')) +
@@ -392,6 +508,7 @@
       var c = JSON.parse(t).current;
       if (!c) return;
       weatherEl.textContent = Math.round(c.temperature_2m) + '°C  ' + describe(c.weather_code);
+      sepEl.style.display = '';
     }, function () {});
   }
   function nextPhoto() {
@@ -409,7 +526,7 @@
       back.style.opacity = '1';
       front.style.opacity = '0';
       // Keep the new photo on top while the old one fades out.
-      amadi.insertBefore(front, back);
+      kbEl.insertBefore(front, back);
       front = back;
     };
     // Handlers go on before the new src. On the TV's old engine a photo that is already
@@ -556,11 +673,22 @@
       t.el.classList.toggle('amadi-missing', !t.app);
     });
   }
+  // The selected tile grows from 300x169 to 368x207 (keeping its left edge); the tiles
+  // after it move right to make room. The glow and the app name follow it.
+  var TILE_W = 300, TILE_STEP = 330, FOCUS_SCALE = 368 / 300, GROW = 368 - 300;
   function focusTile(i) {
     focused = Math.max(0, Math.min(tiles.length - 1, i));
     tiles.forEach(function (t, k) {
-      t.el.classList.toggle('amadi-focus', k === focused && mode === 'home');
+      var tf = k < focused ? 'none' : k === focused
+        ? 'translateX(' + GROW / 2 + 'px) scale(' + FOCUS_SCALE.toFixed(4) + ')'
+        : 'translateX(' + GROW + 'px)';
+      t.el.style.webkitTransform = t.el.style.transform = tf;
+      t.el.classList.toggle('amadi-focus', k === focused);
     });
+    var x = 'translateX(' + focused * TILE_STEP + 'px)';
+    labelEl.style.webkitTransform = labelEl.style.transform = x;
+    glowWrap.firstChild.style.webkitTransform = glowWrap.firstChild.style.transform = x;
+    labelEl.textContent = tiles[focused].slot.label;
   }
   // Shows "Opening <app>" with the sign-in notice for 5 seconds, then starts the app.
   function launch(t) {
@@ -605,33 +733,6 @@
     var pre = new Image();
     pre.src = WALLPAPERS[wallIndex] + '.jpg';
   }
-  // Clock digits count up from 00:00 to the time while the clock glides in (as on Android).
-  var countTimer = null;
-  function countUp() {
-    var d = new Date();
-    var H = d.getHours() % 12 || 12,
-      M = d.getMinutes();
-    var startAt = Date.now() + 450,
-      dur = 1500;
-    counting = true;
-    timeEl.textContent = '00:00';
-    ampmEl.style.opacity = '0';
-    clearInterval(countTimer);
-    countTimer = setInterval(function () {
-      var t = (Date.now() - startAt) / dur;
-      if (t < 0) return;
-      if (t >= 1) {
-        clearInterval(countTimer);
-        counting = false;
-        ampmEl.style.opacity = '';
-        tickClock();
-        return;
-      }
-      var v = 1 - Math.pow(1 - t, 3);
-      timeEl.textContent = two(Math.round(H * v)) + ':' + two(Math.round(M * v));
-      ampmEl.style.opacity = String(v);
-    }, 33);
-  }
   var introTimer = null;
   function goHome() {
     var fromWelcome = !amadi.classList.contains('amadi-home');
@@ -641,8 +742,7 @@
     if (fromWelcome) {
       amadi.classList.add('amadi-intro');
       clearTimeout(introTimer);
-      introTimer = setTimeout(function () { amadi.classList.remove('amadi-intro'); }, 2200);
-      countUp();
+      introTimer = setTimeout(function () { amadi.classList.remove('amadi-intro'); }, 3200);
     }
     amadi.classList.add('amadi-home');
     placeGreeting();
@@ -814,7 +914,12 @@
       }
     }, 2000);
     // Fonts change the name's width; place it again once they are in.
-    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(placeGreeting);
+    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { fitGreeting(); placeGreeting(); });
+    // Wi-Fi icon only while the TV is online.
+    var net = function () { wifiEl.style.display = root.navigator.onLine === false ? 'none' : ''; };
+    root.addEventListener('online', net);
+    root.addEventListener('offline', net);
+    net();
     root.addEventListener('keydown', onKey, true);
     root.addEventListener('keyup', onKeyOther, true);
     root.addEventListener('keypress', onKeyOther, true);
