@@ -248,13 +248,18 @@
 @-webkit-keyframes amadi-breathe { 50% { -webkit-transform: scale(1.02); } }
 @keyframes amadi-breathe { 50% { transform: scale(1.02); } }
 .amadi-stack {
-  display: grid;
-  justify-items: start;
+  position: relative;
+  display: inline-block;
 }
+/* The greeting is always the wider line, so it sets the width; "Dear <name>," sits on top. */
 .amadi-dearline,
 .amadi-greetline {
-  grid-area: 1 / 1;
   white-space: pre;
+}
+.amadi-dearline {
+  position: absolute;
+  left: 0;
+  top: 0;
 }
 .amadi-ca,
 .amadi-cb {
@@ -425,10 +430,19 @@
   margin-top: 8px;
   border-radius: 16px;
   overflow: hidden;
-  opacity: 0.18;
+  position: relative;
+  opacity: 0.22;
   transform: scaleY(-1);
-  -webkit-mask-image: linear-gradient(0deg, #000, transparent);
-  mask-image: linear-gradient(0deg, #000, transparent);
+}
+/* Fades the reflection into the dark bottom of the screen (no CSS masks on old TVs). */
+.amadi-rf::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0));
 }
 .amadi-rf img {
   display: block;
