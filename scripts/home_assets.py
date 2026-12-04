@@ -54,6 +54,7 @@ ROOT_HOME_FILES = (
     'amadi.js', 'amadi.css', 'amadi/fonts/PlayfairDisplay-Medium.ttf', 'amadi/fonts/Roboto-Regular.ttf', 'amadi/fonts/Roboto-Medium.ttf', 'amadi/fonts/OFL-PlayfairDisplay.txt', 'amadi/fonts/OFL-Roboto.txt', 'amadi/wallpapers/Wall_1.jpg', 'amadi/wallpapers/Wall_1_blur.jpg', 'amadi/wallpapers/Wall_2.jpg', 'amadi/wallpapers/Wall_2_blur.jpg', 'amadi/wallpapers/Wall_3.jpg', 'amadi/wallpapers/Wall_3_blur.jpg', 'amadi/wallpapers/Wall_4.jpg', 'amadi/wallpapers/Wall_4_blur.jpg', 'amadi/wallpapers/Wall_5.jpg', 'amadi/wallpapers/Wall_5_blur.jpg', 'amadi/wallpapers/Wall_6.jpg', 'amadi/wallpapers/Wall_6_blur.jpg', 'amadi/wallpapers/Wall_7.jpg', 'amadi/wallpapers/Wall_7_blur.jpg',
 )
 LAUNCHER_FILES = ROOT_HOME_FILES + (
+    'no-root-window.js', 'no-root-profile-request.js',
     'config.js', 'fonts/outfit.ttf', 'helper-control.js', 'icon.png', 'largeIcon.png',
     'native-bootstrap.js', 'profile-bootstrap.js', 'renewal-panel.css', 'renewal-panel.js',
     'update-panel.js', 'user-data.js',

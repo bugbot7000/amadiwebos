@@ -123,6 +123,7 @@ function controller({
     console,
     Date: { now: () => now },
     require(n) {
+      if (n === 'crypto') return require(n);
       if (n === 'fs') return fakefs;
       if (n === 'child_process') return cp;
       if (n === '/usr/lib/node_modules/webos-service') return Service;
@@ -237,6 +238,18 @@ function controller({
     close,
     cleanup,
     command,
+    ribbonContext() {
+      let result;
+      context.handleHomeRequest(
+        { ribbonOnly: true, directory: 'service' },
+        {
+          method: 'presentationContext',
+          expires: Date.now() + 5000
+        },
+        (reply) => (result = reply)
+      );
+      return result;
+    },
     foreground: (id) => watch.fg(id),
     reset: () => watch.reset(),
     power: (p) => watch.power(p),
@@ -830,6 +843,48 @@ test('watchdog timeout cleans input, waits, restarts and routes Home without cle
   w.stdout.emit('data', Buffer.from('HOME\n'));
   assert.equal(c.launches.at(-1), 'com.gathin.tvhome');
 });
+test('a recovered relay can reach READY after the reported 2.5–2.6 s startup', () => {
+  for (const startupMs of [2500, 2600]) {
+    const c = controller();
+    c.advance(100); // Put a watchdog tick at the 2.6 s boundary.
+    c.advance(3600);
+    c.close(20);
+    c.advance(1400);
+    c.advance(400); // Cleanup completion is separate from its log entry.
+    c.cleanup();
+    c.advance(1500);
+    const w = c.workers[1];
+    w.ack = false;
+    c.advance(startupMs);
+    assert.deepEqual(w.kills, []);
+    w.stdout.emit('data', Buffer.from('READY\n'));
+    assert(!c.files.has(dir + 'watchdog'), 'live READY clears the old latch');
+    const launches = c.launches.length;
+    w.stdout.emit('data', Buffer.from('HOME\n'));
+    assert.equal(c.launches.length, launches + 1);
+    c.advance(2400);
+    assert.deepEqual(w.kills, []);
+    c.advance(500);
+    assert.deepEqual(
+      w.kills,
+      ['SIGKILL'],
+      'the 2.5 s heartbeat watchdog resumes'
+    );
+  }
+});
+
+test('startup without READY is bounded even when the relay answers heartbeats', () => {
+  const c = controller({ automatic: false, deferStart: true });
+  c.advance(1000);
+  const w = c.workers[0];
+  c.advance(7999);
+  assert.deepEqual(w.kills, []);
+  c.advance(400);
+  assert.deepEqual(w.kills, ['SIGKILL']);
+  assert(c.logs.some((event) => event.event === 'worker-startup-timeout'));
+  assert(c.files.has(dir + 'watchdog'));
+});
+
 test('Stop during cleanup cancels recovery and latches stop', () => {
   const c = controller();
   c.close();
@@ -903,6 +958,89 @@ test('watchdog SIGKILL is retried only after the actual child closes', () => {
   c.advance(1500);
   assert.equal(c.workers.length, 2);
 });
+test('Stop waits for a pending Ribbon close before the final LG launch', () => {
+  let finishClose;
+  const c = controller({
+    luna(uri, args, callback) {
+      if (
+        uri.endsWith('/closeByAppId') &&
+        args.id === 'com.gathin.tvhome.ribbon'
+      ) {
+        finishClose = callback;
+        return true;
+      }
+    }
+  });
+  assert.match(c.ribbonContext().session, /^[a-f0-9]{32}$/);
+  c.command('stop');
+  c.close(27);
+  c.cleanup();
+  assert.equal(typeof finishClose, 'function');
+  c.advance(200);
+  assert.equal(c.exit, undefined);
+  assert.ok(!c.launches.includes('com.webos.app.home'));
+  finishClose({ payload: { returnValue: true } });
+  c.advance(400);
+  assert.ok(c.launches.includes('com.webos.app.home'));
+  assert.equal(c.exit, 27);
+});
+for (const outcome of ['refusal', 'timeout']) {
+  test(
+    'Ribbon close ' + outcome + ' retains Stop and records unverified close',
+    () => {
+      const closes = [];
+      const c = controller({
+        luna(uri, args, callback) {
+          if (
+            uri.endsWith('/closeByAppId') &&
+            args.id === 'com.gathin.tvhome.ribbon'
+          ) {
+            closes.push(uri);
+            if (outcome === 'refusal')
+              callback({ payload: { returnValue: false } });
+            return true;
+          }
+        }
+      });
+      assert.match(c.ribbonContext().session, /^[a-f0-9]{32}$/);
+      c.command('stop');
+      c.close(27);
+      c.cleanup();
+      c.advance(5000);
+      assert.ok(blocked(c));
+      assert.ok(!c.ribbonContext()?.session);
+      assert.equal(closes.length, outcome === 'refusal' ? 2 : 1);
+      assert.ok(
+        c.logs.some((entry) => entry.event === 'ribbon-popup-close-unverified')
+      );
+      assert.equal(c.exit, 27);
+    }
+  );
+}
+for (const reason of ['stop', 'watchdog']) {
+  test(
+    reason + ' retires the issued Ribbon session and closes only the popup',
+    () => {
+      const closes = [];
+      const c = controller({
+        luna(uri, args) {
+          if (uri.endsWith('/closeByAppId')) closes.push(args.id);
+        }
+      });
+      assert.match(c.ribbonContext().session, /^[a-f0-9]{32}$/);
+      if (reason === 'stop') {
+        c.command('stop');
+        c.close(27);
+        c.cleanup();
+      } else {
+        c.workers[0].ack = false;
+        c.advance(2800);
+      }
+      assert.deepEqual(closes, ['com.gathin.tvhome.ribbon']);
+      assert.ok(!c.ribbonContext()?.session);
+    }
+  );
+}
 for (const [code, signal] of [
   [0, null],
   [23, null],
@@ -1111,8 +1249,10 @@ for (const phase of ['kill', 'exit'])
       c.advance(1500);
       const w = c.workers.at(-1);
       w.ack = false;
-      if (phase === 'kill') c.advance(3200);
-      else w.emit('exit', 20, null);
+      if (phase === 'kill') {
+        c.advance(8400);
+        assert.deepEqual(w.kills, ['SIGKILL']);
+      } else w.emit('exit', 20, null);
       const n = c.launches.length;
       w.stdout.emit('data', Buffer.from('READY\nHOME\n'));
       assert(c.files.has(dir + 'watchdog'));
@@ -1130,7 +1270,8 @@ test('Stop after killing a relay before READY still releases its potentially hel
   c.advance(1500);
   const w = c.workers.at(-1);
   w.ack = false;
-  c.advance(3200);
+  c.advance(8400);
+  assert.deepEqual(w.kills, ['SIGKILL']);
   c.command('stop');
   c.close(null, 'SIGKILL', w, null);
   assert.equal(
@@ -1157,7 +1298,7 @@ test('exhausted retries still clean a killed replacement before READY', () => {
   }
   const w = c.workers.at(-1);
   w.ack = false;
-  c.advance(3200);
+  c.advance(8400);
   assert.deepEqual(w.kills, ['SIGKILL']);
   c.close(null, 'SIGKILL', w, null);
   assert.equal(c.cleanups.length, 6);

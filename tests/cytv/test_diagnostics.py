@@ -14,14 +14,16 @@ class DiagnosticTests(unittest.TestCase):
             store = state.Store(tmp)
             profile = state.target('tv.local', 'no-root')
             store.request_clean_removal(profile)
-            sample = {'kernel_changed': True, 'proc_enumerated': False, 'opaque_interpreter': True,
+            sample = {'kernel_changed': False, 'uptime_reset': True, 'proof_kind': 'kernel-uptime',
+                      'uptime_cs': 25720, 'proc_enumerated': False, 'opaque_interpreter': True,
                       'decision': 'observation-blocked', 'phase': 'final-readback',
                       'process_matches': ['renewal-service', 'PRIVATE-PATH', 'helper-service', 'renewal-service', {}],
                       'pid': 12345, 'cmdline': 'PRIVATE-COMMAND', 'boot_id': 'PRIVATE-BOOT',
                       'previous_present': 1, 'unknown': 'PRIVATE-VALUE'}
             store.checkpoint(profile, stage='restart-required', cleanup_restart_evidence=sample)
             pending = store.pending(profile)
-            expected = {'kernel_changed': True, 'proc_enumerated': False, 'opaque_interpreter': True,
+            expected = {'kernel_changed': False, 'uptime_reset': True, 'proof_kind': 'kernel-uptime',
+                        'proc_enumerated': False, 'opaque_interpreter': True,
                         'decision': 'observation-blocked', 'phase': 'final-readback',
                         'process_matches': ['helper-service', 'renewal-service']}
             report = json.loads(diagnostics.create_report(store, 'uninstall', profile, 'uninstall',
@@ -122,6 +124,38 @@ class DiagnosticTests(unittest.TestCase):
         for value in private:
             self.assertNotIn(value, draft['title'])
             self.assertNotIn(value, draft['body'])
+
+    def test_issue_draft_keeps_pending_details_with_their_own_observation(self):
+        report = {
+            'edition': 'no-root', 'action': 'recover', 'phase': 'recover',
+            'reason_code': 'pending-operation', 'pending': {'action': 'install'},
+            'checks': {'ssh': 'pass'},
+            'first_failure': {
+                'action': 'install', 'phase': 'install-packages', 'cytv_version': '0.26.0',
+                'reason_code': 'pending-operation',
+                'no_root_observer': {
+                    'command': 'start', 'failure': 'observer-error',
+                    'observer_reason': 'unexpected-reservation', 'exception_code': 'PRIVATE-CODE',
+                },
+            },
+            'local_recovery': {'reason': 'capsule-missing', 'location': 'PRIVATE-PATH'},
+        }
+
+        draft = diagnostics.issue_draft(report)
+        self.assertEqual(draft['title'], '[cytv] No-root install: install packages (pending operation)')
+        self.assertIn('Failure detail: No-root observer start (observer-error, unexpected-reservation)',
+                      draft['body'])
+        self.assertIn('Last verified outcome: SSH connection and sign-in verified', draft['body'])
+        self.assertIn('Later observation: recover at recover (pending-operation). Local recovery (capsule-missing)',
+                      draft['body'])
+        self.assertNotIn('PRIVATE-', draft['body'])
+
+        unknown = dict(report['first_failure'], no_root_observer={
+            'command': 'PRIVATE-COMMAND', 'failure': 'transport-error',
+        })
+        draft = diagnostics.issue_draft(dict(report, first_failure=unknown))
+        self.assertNotIn('Failure detail:', draft['body'])
+        self.assertNotIn('PRIVATE-', draft['body'])
 
     def test_issue_draft_uses_allowlisted_package_rejection_reason(self):
         report = {'action': 'install', 'edition': 'no-root', 'phase': 'install-packages',

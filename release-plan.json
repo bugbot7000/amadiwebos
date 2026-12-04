@@ -1,134 +1,91 @@
 {
   "schema": 1,
-  "version": "1.31.0",
+  "version": "1.32.0",
   "changes": [
     {
-      "pr": 861,
+      "pr": 907,
+      "issues": [],
+      "summary": "Show Ribbon Home over running applications in Root and No-root"
+    },
+    {
+      "pr": 912,
       "issues": [
-        410
+        315
       ],
-      "summary": "Show the CLI uninstall command before pending-install recovery"
+      "summary": "Observe IR input for Root emergency Home recovery"
     },
     {
-      "pr": 862,
+      "pr": 926,
       "issues": [
-        101
+        922
       ],
-      "summary": "Record verified Root setup on LG OLED65C2AUA"
+      "summary": "Show installer startup progress and the Home response prompt"
     },
     {
-      "pr": 865,
-      "issues": [],
-      "summary": "Defer the LG screensaver while the inline CYTV saver is visible"
-    },
-    {
-      "pr": 867,
+      "pr": 928,
       "issues": [
-        741
+        923
       ],
-      "summary": "Record LG C1 and C2 standby Home verification"
+      "summary": "Declare Quick Start+ support for compositor Root Home"
     },
     {
-      "pr": 869,
-      "issues": [],
-      "summary": "Plan the project TV window at candidate dispatch"
-    },
-    {
-      "pr": 870,
-      "issues": [],
-      "summary": "Verify the signed Engine transition before candidate builds"
-    },
-    {
-      "pr": 871,
-      "issues": [],
-      "summary": "Replay affected Guardian shutdown cases before candidate builds"
-    },
-    {
-      "pr": 872,
-      "issues": [],
-      "summary": "Run Intel macOS installer tests in two isolated workers"
-    },
-    {
-      "pr": 873,
-      "issues": [],
-      "summary": "Add opt-in controls for LG debug and fault log uploads"
-    },
-    {
-      "pr": 874,
-      "issues": [],
-      "summary": "Add optional Root blocking for LG ad and tracking domains"
-    },
-    {
-      "pr": 879,
-      "issues": [],
-      "summary": "Guide LG owners through privacy settings and link refused Debloat changes"
-    },
-    {
-      "pr": 880,
-      "issues": [
-        818
-      ],
-      "summary": "Wait for LG Home on IR presses from Live TV"
-    },
-    {
-      "pr": 881,
-      "issues": [
-        875
-      ],
-      "summary": "Report detected Home conflict paths on Root install and cleanup failures"
-    },
-    {
-      "pr": 882,
-      "issues": [],
-      "summary": "Fix TV Installer recovery after verified desktop removal"
-    },
-    {
-      "pr": 884,
-      "issues": [
-        799
-      ],
-      "summary": "Recover retained Root 0.23.0 product setup in place (#799)"
-    },
-    {
-      "pr": 885,
-      "issues": [
-        152
-      ],
-      "summary": "Complete first post-restart cleanup without another retry (#152)"
-    },
-    {
-      "pr": 886,
-      "issues": [
-        875
-      ],
-      "summary": "Identify failed Root cleanup readback checks in installer reports"
-    },
-    {
-      "pr": 887,
+      "pr": 930,
       "issues": [
         702
       ],
-      "summary": "Keep stale Root observer recovery scoped to its own route"
+      "summary": "Retry Root guardian heartbeat reads after atomic replacement"
     },
     {
-      "pr": 888,
+      "pr": 931,
       "issues": [
-        830
+        917
       ],
-      "summary": "Fix cleanup child process abort on stock webOS Node (#830)"
+      "summary": "Resume No-root removal after a factory tmp mode change"
     },
     {
-      "pr": 889,
+      "pr": 932,
+      "issues": [
+        925
+      ],
+      "summary": "Fix No-root removal when webOS reuses its boot ID (#925)"
+    },
+    {
+      "pr": 933,
       "issues": [],
-      "summary": "Share Home 1.23.1 and Helper 0.11.8 across desktop and Homebrew"
+      "summary": "Allow the direct Root QA suite 60 minutes to finish"
+    },
+    {
+      "pr": 934,
+      "issues": [],
+      "summary": "Fix RC boot-proof merge and browser and Windows test fixtures"
+    },
+    {
+      "pr": 935,
+      "issues": [],
+      "summary": "Keep cold Root Ribbon over the foreground app"
+    },
+    {
+      "pr": 938,
+      "issues": [],
+      "summary": "Verify an inert Ribbon companion for direct Root signing"
+    },
+    {
+      "pr": 941,
+      "issues": [],
+      "summary": "Prepare combined Home startup performance for signed device QA"
+    },
+    {
+      "pr": 942,
+      "issues": [],
+      "summary": "Stabilize the RC weather geometry check and skip unselected Homebrew"
     }
   ],
   "excluded": [],
-  "acceptance": "Project LG OLED55C3RLA, firmware 43.21.71/webOS SDK 11.2.0, pinned macOS ARM64 installer. Verified No-root upgrade, first owner pairing, ordinary physical and network Home, clean removal with restart continuation, Root setup/recovery, software restart, standby/wake, physical Home and emergency exit, audio and AC cold start. Protected System catalog and updater readiness verified. Maintainer approved release with live Root domain toggle (existing foreign hosts mount) and physical IR Home (no IR remote) deferred. Unrooted Developer Mode and live OTA/rollback were not exercised. Artifact hashes and scoped evidence: docs/history/2026-11-29-release-1.31.0-rc1-c3.md.",
+  "acceptance": "Scoped shipment authorized by the maintainer on 2026-12-03 after reviewing the recorded C3 result. OLED55C3RLA, firmware 43.21.71, SDK 11.2.0, Mac arm64 installer. Verified clean removal and software restart, fresh Root 0.28.2 and System Updater 1.2.13 / bundled Engine 1.2.21, identical saved profile, and paired remote Home/Back over the same YouTube card. Signed Root SHA-256 3a9dd71f80375d1c242141a5a711924227422d448adc2529652026c98159a031 and System engine SHA-256 5e3462d6d44193fc5de6e45e7c165d65da333cf99591a40ee6dddc8f3cdc30e6. First contentful paint 4.538 s, usable cards 4.829 s, Back 0.266 s. Cold performance investigation is deferred. This C3 in-place System replacement was refused before installing because its historical archive was missing. No exact RC3 retained rollback, dedicated IR hardware, selected shared-renderer fault, or final No-root hardware result is claimed. See #929 for prior scoped hardware observations, incomplete cases, and final signed inputs. Homebrew is excluded. Final RC4 Mac ARM64 embedded payload files independently matched RC3 byte for byte. The candidate change affects only release metadata validation and its test; C3 observations are reused against identical TV files.",
   "build": {
-    "run_id": 46166069232,
+    "run_id": 47162614688,
     "attempt": 1,
-    "source": "4674feabfdf2c39b9825601f0ac54a6f64539c16"
+    "source": "94f71a13e9c885e1b547e12d29e57ccd20bb2a14"
   },
-  "acceptance_build": "46166069232:1"
+  "acceptance_build": "47162614688:1"
 }

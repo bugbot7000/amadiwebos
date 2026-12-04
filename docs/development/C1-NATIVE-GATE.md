@@ -47,6 +47,29 @@ the common `/usr/lib/qt5` alias is accepted without writing through it. The live
 filter verifies its Qt key/policy, timer, Luna and application-manager APIs before
 subscribing. Missing APIs leave Home with LG and prevent guardian activation.
 
+### Emergency input channels
+
+The ARM32 observer opens the exact `LGE M-RCU - Builtin [0]` and `LGE RCU`
+channels read-only when present. At least one is required. Each observed name
+must be unique and its opened character-device descriptor must advertise Home
+(773) and Back (412). ABI, nonblocking/no-follow opens and capability checks
+apply to both channels. An inaccessible, ambiguous or incompatible channel
+refuses admission.
+
+Each channel has its own triple-Home state. Events from different channels and
+different device instances cannot combine into a gesture. Held keys on either
+channel prevent readiness. Loss of either previously validated channel enters
+the existing input-loss protocol. A rescan must recover every previously
+observed name, validate capabilities and key release, and process fresh events
+before renewing health. A remaining M-RCU device cannot substitute for a missing
+IR device. Existing guardian acknowledgement, Stop and explicit Enable rules
+still apply.
+
+The [UP750 report](https://github.com/Razdva122/clean-your-tv-lg-webos/issues/315#issuecomment-7262206559)
+observed Home press/release only on IR. Offline pipe and ioctl fixtures exercise
+this topology, loss, reconnection and gestures. Physical UP750 emergency recovery
+and Home routing still require device acceptance.
+
 ### Root Doctor input observation
 
 During a fresh Root Doctor preflight, the installer uses the existing TV Python
@@ -107,8 +130,8 @@ its exact absent-service reply. Permission denials, unknown replies, C++
 compositor generations, Home-covering mounts, known other Home integration state
 and nonvendor filters refuse this path. An existing Home binding in Input Hook
 also refuses admission; that configuration is only read and is never exported or
-modified. No foreign integration is removed or repaired. A Magic Remote product
-name alone is insufficient: the input channel must advertise Home and Back.
+modified. No foreign integration is removed or repaired. A remote product
+name alone is insufficient: each observed emergency channel must advertise Home and Back.
 
 Schema3 configd writes use `volatile:true`; exact readback is mandatory. The
 durable inverse precedes writes, and failure retains the transaction. Restore
@@ -195,6 +218,23 @@ the filter opens LG Home, keeps ownership of the paired release, and waits for
 a new authenticated subscription before capturing another press.
 
 State is root-owned under `/var/lib/clean-your-tv-root/c1-keyfilter` (0700), with volatile guardian state under `/tmp/clean-your-tv-root-keyfilter`. The selected marker remains `home-backend.json`. A native guardian requires independent emergency-input, lifecycle-controller and service-broker leases. The filter expires its own in-memory lease and passes Home to LG when authority is lost. Healthy Home requests and lifecycle returns both use the guardian's fixed `--home TOKEN` operation. Durable stop revokes authority before waiting for an in-flight launch and closing only the owned Root app, then requesting LG Home. Recovery never signals a journal PID. SIGKILL cannot execute guardian UI cleanup: the compositor lease expires independently, but explicit Restore may still be needed to close retained Root UI and reconcile the owned chain.
+
+The activation diagnostic records `activation_timeout_phase` when the guardian
+hits its startup deadline before acknowledging activation. The first missing or
+stale signal is reported in input, lifecycle-controller, then service-broker
+order. Input diagnostics distinguish initial readiness, a stale `PING`, and a
+stale input rescan `WAIT`. `activation-deadline` means the startup deadline
+elapsed with fresh signals, for example while the observer was waiting for the
+input device. Input watchdog expiry after activation uses `input_timeout_phase`.
+If the launcher cannot verify the controller's initial `WATCH` reply before
+the guardian starts, the report records `controller_startup: watch-unacknowledged`.
+On the generic compositor backend, the controller retries one short
+`configd` filter read before retiring its lease. If both reads time out, the
+report adds `controller_timeout_phase: configd-read` to a matching controller
+stop. An optional return-to-Home check skips the return when its filter read
+times out.
+The durable `input_expired` stop still drives the existing recovery contract.
+Older reports can also use `waiting-for-ping` for a startup deadline.
 
 Persistent compositor routing, including the embedded Home adapter, can wait
 through device removal in the same guardian process. The reader reports
