@@ -211,7 +211,7 @@
   }
 
   // ---------------------------------------------------------------- build the screen
-  var amadi, kbEl, photoA, photoB, front, roomEl, roomText, greetEl, dearLine, greetLine, welcomeEl;
+  var cardEl, amadi, kbEl, photoA, photoB, front, roomEl, roomText, greetEl, dearLine, greetLine, welcomeEl;
   var timeEl, ampmEl, dateEl, sepEl, weatherEl, wifiEl, labelEl, labelWrap, glowWrap;
   var tickerText, tickerIcon, tickerMsg, tickerDots, dockEl, settingsEl, pressEl, noticeEl, noticeTitle, noticeTimer = null;
   var tiles = [],
@@ -334,7 +334,10 @@
       var t = el('div', 'amadi-tile amadi-missing');
       var face = el('div', 'amadi-face');
       tileFace(face, slot);
-      face.appendChild(el('div', 'amadi-shine'));
+      var shine = el('div', 'amadi-shine');
+      // One glint sweeps across the whole row once, reaching each tile in turn.
+      shine.style.webkitAnimationDelay = shine.style.animationDelay = (2.1 + i * 0.0855).toFixed(3) + 's';
+      face.appendChild(shine);
       t.appendChild(face);
       var rf = el('div', 'amadi-rf');
       var ri = el('img');
@@ -355,6 +358,16 @@
     pressEl = el('div', 'amadi-press', 'Press any button to continue');
     amadi.appendChild(pressEl);
 
+    // Evening reminder card (top right), slides in from the right edge.
+    cardEl = el('div', 'amadi-card');
+    var cardIcon = el('span', 'amadi-card-icon');
+    cardIcon.innerHTML = CARD_ICON;
+    var cardText = el('div', 'amadi-card-text');
+    cardText.appendChild(el('div', 'amadi-card-title', KITCHEN.title));
+    cardText.appendChild(el('div', 'amadi-card-sub', KITCHEN.sub));
+    cardEl.appendChild(cardIcon);
+    cardEl.appendChild(cardText);
+    amadi.appendChild(cardEl);
     noticeEl = el('div', 'amadi-notice');
     noticeEl.hidden = true;
     var svgNs = 'http://www.w3.org/2000/svg';
@@ -464,6 +477,33 @@
   function two(n) {
     return (n < 10 ? '0' : '') + n;
   }
+  // ---------------------------------------------------------------- kitchen reminder
+  // Every day at 10:15 PM: on the home screen, a card slides in for a minute; over an app,
+  // the TV's own pop-up (the launcher can't draw over other apps on webOS).
+  var KITCHEN = {
+    at: 22 * 60 + 15,
+    title: 'Kitchen closes in 15 minutes',
+    sub: 'Last orders 10:30 PM  \u00b7  Dial 77 for dinner'
+  };
+  var CARD_ICON =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#f3d9a4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M7 3v8"/><path d="M5 3v4a2 2 0 0 0 4 0V3"/><path d="M7 11v10"/><path d="M17 21V3c-2 1-3 3.5-3 7 0 1.5 1 2 3 2"/></svg>';
+  var kitchenDay = '', cardTimer = null;
+  function checkKitchen(d) {
+    var mins = d.getHours() * 60 + d.getMinutes();
+    var day = d.toDateString();
+    // Shown once a day, during the five minutes after 10:15 (a TV switched on at 10:17 still sees it).
+    if (mins < KITCHEN.at || mins >= KITCHEN.at + 5 || kitchenDay === day || mode === 'off') return;
+    kitchenDay = day;
+    if (doc.hidden) {
+      luna('luna://com.webos.notification/createToast', { message: KITCHEN.title + '. ' + KITCHEN.sub.replace(/\s+\u00b7\s+/, '. ') + '.' });
+      return;
+    }
+    cardEl.classList.add('amadi-card-on');
+    clearTimeout(cardTimer);
+    cardTimer = setTimeout(function () { cardEl.classList.remove('amadi-card-on'); }, 60000);
+  }
+
   var lastTime = '';
   function tickClock() {
     var d = new Date();
@@ -482,6 +522,7 @@
     ampmEl.textContent = d.getHours() < 12 ? 'AM' : 'PM';
     dateEl.textContent = DAYS[d.getDay()] + ', ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
     if (greetEl && partOfDay(d) !== greetKey.split('|')[2]) renderGreeting();
+    checkKitchen(d);
   }
   function describe(c) {
     if (c === 0) return 'Clear';

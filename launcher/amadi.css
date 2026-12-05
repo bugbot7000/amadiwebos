@@ -113,40 +113,34 @@
 /* Clock: large, with a blinking colon; digits drop in one by one. */
 .amadi-clock {
   position: absolute;
-  left: 104px;
-  top: 84px;
+  left: 112px;
+  top: 110px;
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.4);
 }
 .amadi-time-row {
   white-space: nowrap;
 }
 .amadi-time {
-  font-size: 210px;
+  font-size: 120px;
   font-weight: 400;
-  line-height: 0.9;
-  letter-spacing: -6px;
+  line-height: 1;
+  letter-spacing: -3px;
 }
 .amadi-dg {
   display: inline-block;
-  transform: translateY(-380px) rotate(-12deg);
+  transform: translateY(-300px) rotate(-12deg);
 }
-.amadi-colon {
-  -webkit-animation: amadi-blink 1s steps(1) infinite;
-  animation: amadi-blink 1s steps(1) infinite;
-}
-@-webkit-keyframes amadi-blink { 50% { opacity: 0.15; } }
-@keyframes amadi-blink { 50% { opacity: 0.15; } }
 .amadi-ampm {
   display: inline-block;
-  margin-left: 18px;
-  font-size: 52px;
-  opacity: 0.9;
+  margin-left: 14px;
+  font-size: 34px;
+  opacity: 0.85;
   transform: scale(0);
 }
 .amadi-dateline {
   margin-top: 14px;
-  padding-left: 8px;
-  font-size: 42px;
+  font-size: 28px;
+  opacity: 0.9;
   white-space: nowrap;
   transform: translateX(-1000px);
 }
@@ -357,7 +351,7 @@
 /* App row. Each tile: a 300x169 face (artwork) and a faint reflection under it. */
 .amadi-dock {
   position: absolute;
-  left: 112px;
+  left: 116px; /* centred: the row is 4 x 330 + 368 = 1688px wide */
   top: 762px;
   width: 1700px;
   height: 260px;
@@ -457,27 +451,28 @@
 .amadi-tile.amadi-missing .amadi-face {
   opacity: 0.45;
 }
-/* Shine across the selected tile every few seconds. */
+/* Shine: one glint sweeps across the whole row once, after the tiles land (amadi.js gives
+   each tile's glint a start time so the sweep moves at one speed). */
 .amadi-shine {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 0;
-  width: 45%;
-  background: linear-gradient(100deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0));
-  transform: translateX(-150%) skewX(-18deg);
+  width: 160px;
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0));
+  transform: translateX(-200px) skewX(-18deg);
 }
-#amadi.amadi-home .amadi-focus .amadi-shine {
-  -webkit-animation: amadi-shine 5s cubic-bezier(0.5, 0, 0.2, 1) 2.1s infinite;
-  animation: amadi-shine 5s cubic-bezier(0.5, 0, 0.2, 1) 2.1s infinite;
+#amadi.amadi-intro .amadi-shine {
+  -webkit-animation: amadi-shine 0.14s linear 1 both;
+  animation: amadi-shine 0.14s linear 1 both;
 }
 @-webkit-keyframes amadi-shine {
-  0% { -webkit-transform: translateX(-150%) skewX(-18deg); }
-  22%, 100% { -webkit-transform: translateX(330%) skewX(-18deg); }
+  from { -webkit-transform: translateX(-200px) skewX(-18deg); }
+  to { -webkit-transform: translateX(340px) skewX(-18deg); }
 }
 @keyframes amadi-shine {
-  0% { transform: translateX(-150%) skewX(-18deg); }
-  22%, 100% { transform: translateX(330%) skewX(-18deg); }
+  from { transform: translateX(-200px) skewX(-18deg); }
+  to { transform: translateX(340px) skewX(-18deg); }
 }
 /* Soft glow behind the selected tile (a gradient layer that grows, not an animated shadow). */
 .amadi-glow {
@@ -508,6 +503,44 @@
   white-space: nowrap;
   transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+/* Evening reminder card, top right; slides in from off screen. */
+.amadi-card {
+  position: absolute;
+  right: 96px;
+  top: 96px;
+  display: flex;
+  align-items: center;
+  padding: 22px 30px;
+  border-radius: 22px;
+  background: #121718;
+  border: 1px solid rgba(243, 217, 164, 0.4);
+  transform: translateX(900px);
+  transition: transform 0.7s cubic-bezier(0.2, 1, 0.3, 1);
+}
+.amadi-card.amadi-card-on {
+  transform: none;
+}
+.amadi-card-icon {
+  display: inline-block;
+  width: 46px;
+  height: 46px;
+  margin-right: 22px;
+  flex: none;
+}
+.amadi-card-icon svg {
+  width: 100%;
+  height: 100%;
+}
+.amadi-card-title {
+  font-size: 30px;
+  font-weight: 500;
+}
+.amadi-card-sub {
+  margin-top: 6px;
+  font-size: 24px;
+  opacity: 0.85;
 }
 
 /* Staff settings (opened with 2580). */
