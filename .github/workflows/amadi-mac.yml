@@ -30,6 +30,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/setup-python@v5
+        id: py
         with:
           python-version: '3.12'
           cache: pip
@@ -37,7 +38,14 @@ jobs:
             cytv/build-requirements.txt
             cytv/requirements.txt
             scripts/build-requirements.txt
-      - run: python -m pip install -r cytv/build-requirements.txt
+      # Speed: keep the installed Python packages, not just their downloads.
+      - uses: actions/cache@v4
+        id: pydeps
+        with:
+          path: ${{ env.pythonLocation }}
+          key: pydeps-${{ runner.os }}-${{ steps.py.outputs.python-version }}-${{ hashFiles('cytv/build-requirements.txt', 'cytv/requirements.txt', 'scripts/build-requirements.txt') }}
+      - if: steps.pydeps.outputs.cache-hit != 'true'
+        run: python -m pip install -r cytv/build-requirements.txt
       # Speed: keep the downloaded Chinese fonts and Zig's compile cache between builds.
       # Both are checked by content (font checksums; Zig hashes its inputs), so a stale
       # cache can never change what gets built, only how long it takes.
@@ -52,8 +60,46 @@ jobs:
             build/cytv/zig-cache
           key: zig-0.14.1-${{ runner.os }}-${{ github.sha }}
           restore-keys: zig-0.14.1-${{ runner.os }}-
+      # Speed: the TV files (home screen, Home Helper, etc.) build byte-for-byte the same from
+      # the same sources, so reuse them when nothing they're built from has changed. The key
+      # covers every file in the repo except the installer's own Python code (cytv/*.py),
+      # keeping the four installer files the TV-file build does use.
+      - name: TV files key
+        id: tvkey
+        run: |
+          key=$( (git ls-files -s | grep -v -E $'\tcytv/[^/]*\\.py$'; \
+                  git ls-files -s cytv/__init__.py cytv/package.py cytv/tv_sources.py cytv/translations.py; \
+                  python --version; node --version) | shasum -a 256 | cut -c1-40)
+          echo "key=tvfiles-${{ runner.os }}-$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: tvfiles
+        with:
+          path: build/cytv/payload
+          key: ${{ steps.tvkey.outputs.key }}
       # Terminal installer only (cytv); used by the "Amadi TV Kit - webOS" setup command.
-      - run: python scripts/build-cytv.py
+      - if: steps.tvfiles.outputs.cache-hit != 'true'
+        run: python scripts/build-cytv.py
+      - if: steps.tvfiles.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/cytv/payload
+          key: ${{ steps.tvkey.outputs.key }}
+      - name: Build installer around the reused TV files
+        if: steps.tvfiles.outputs.cache-hit == 'true'
+        run: |
+          python - <<'PY'
+          import importlib.util, sys
+          from pathlib import Path
+          sys.path[:0] = ['.', 'root-edition']
+          spec = importlib.util.spec_from_file_location('build_cytv', 'scripts/build-cytv.py')
+          bc = importlib.util.module_from_spec(spec); spec.loader.exec_module(bc)
+          payload = Path('build/cytv/payload').resolve()
+          bc.package.verify_payload(payload)
+          import json
+          bc.verify_release_versions(payload, json.loads(Path('release-versions.json').read_text()))
+          print('Reused TV files verified:', payload)
+          bc.build_host(payload, False)
+          PY
       - name: Package
         run: |
           cd dist
