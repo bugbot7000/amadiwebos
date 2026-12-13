@@ -61,6 +61,49 @@ def _send_input(channel, data, deadline):
         pending = pending[sent:]
 
 
+class _UploadProgress:
+    """Amadi: progress bar and speed for files sent to the TV (terminal only)."""
+    MIN_SIZE = 256 * 1024
+
+    def __init__(self, path, total):
+        import sys
+        self.out = sys.stderr
+        self.on = total >= self.MIN_SIZE and getattr(self.out, 'isatty', lambda: False)()
+        self.name = str(path).rsplit('/', 1)[-1]
+        self.total, self.done = total, 0
+        self.start = self.last = time.monotonic()
+
+    @staticmethod
+    def _mb(n):
+        return f'{n / 1048576:.1f} MB'
+
+    def add(self, n):
+        self.done += n
+        now = time.monotonic()
+        if self.on and (now - self.last >= 0.2 or self.done >= self.total):
+            self.last = now
+            self._draw(now)
+
+    def _draw(self, now):
+        secs = max(now - self.start, 0.001)
+        speed = self.done / secs
+        frac = min(self.done / self.total, 1.0) if self.total else 1.0
+        width = 24
+        bar = '#' * int(frac * width) + '-' * (width - int(frac * width))
+        left = (self.total - self.done) / speed if speed > 0 else 0
+        eta = f'{int(left // 60)}:{int(left % 60):02d} left' if self.done < self.total else 'done'
+        name = self.name if len(self.name) <= 28 else self.name[:25] + '...'
+        self.out.write(f'\r  Sending {name}  [{bar}] {frac * 100:3.0f}%  '
+                       f'{self._mb(self.done)} / {self._mb(self.total)}  {self._mb(speed)}/s  {eta}   ')
+        self.out.flush()
+
+    def finish(self):
+        if self.on:
+            self._draw(time.monotonic())
+            self.out.write('\n')
+            self.out.flush()
+
+
 @contextmanager
 def command_output(remote, command, timeout):
     """Read a command with stdin open and a shared startup/response deadline."""
@@ -609,6 +652,26 @@ class SSH:
             'mv -f "$tmp" ' + shlex.quote(path) + '; printf CYTV_UPLOAD_OK')
     def upload(self, path, data, mode=0o600):
         command = self._upload_command(path, hashlib.sha256(data).hexdigest(), mode)
+        if len(data) >= _UploadProgress.MIN_SIZE:
+            # Amadi: large files are sent in pieces so a progress bar and speed can be shown.
+            deadline = time.monotonic() + 90
+            progress = _UploadProgress(path, len(data))
+            channel = self.channel(command, deadline)
+            try:
+                view = memoryview(data)
+                for i in range(0, len(view), 256 * 1024):
+                    piece = view[i:i + 256 * 1024]
+                    _send_input(channel, piece, deadline)
+                    progress.add(len(piece))
+                _remaining(deadline)
+                channel.shutdown_write()
+                reply = b''.join(self.chunks(channel, _remaining(deadline))).decode('utf-8').strip()
+            finally:
+                channel.close()
+                progress.finish()
+            if reply != 'CYTV_UPLOAD_OK':
+                raise UserError('TV upload could not be verified. Existing destination was not confirmed.')
+            return
         if self.run(command, data=data, timeout=90).strip() != 'CYTV_UPLOAD_OK':
             raise UserError('TV upload could not be verified. Existing destination was not confirmed.')
 
@@ -633,9 +696,11 @@ class SSH:
             command = self._upload_command(path, expected_digest, mode)
             deadline = time.monotonic() + timeout
             channel = self.channel(command, deadline)
+            progress = _UploadProgress(path, opened.st_size)
             try:
                 for chunk in iter(lambda: stream.read(256 * 1024), b''):
                     _send_input(channel, chunk, deadline)
+                    progress.add(len(chunk))
                 _remaining(deadline)
                 channel.shutdown_write()
                 reply = b''.join(self.chunks(channel, _remaining(deadline))).decode('utf-8').strip()
@@ -643,6 +708,7 @@ class SSH:
                     raise UserError('TV upload could not be verified. Existing destination was not confirmed.')
             finally:
                 channel.close()
+                progress.finish()
 
     def luna(self, uri, payload, terminal=None, timeout=30, app_id=None, *, allow_missing_return=False):
         args = ['/usr/bin/luna-send' if self.root else '/usr/bin/luna-send-pub', '-i' if terminal else '-n', *([] if terminal else ['1']),
