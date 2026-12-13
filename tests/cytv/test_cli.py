@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -427,6 +428,91 @@ class CLITests(unittest.TestCase):
                         self.assertEqual(code, 2)
                         self.assertFalse(calls)
                         getattr(installer.return_value, method).assert_not_called()
+
+    def test_root_update_reports_unverified_restart_without_raw_tv_error(self):
+        from unittest.mock import Mock
+        from cytv.operations import Installer
+        from cytv.errors import UserError
+
+        installer = Mock(profile={'edition': 'root'})
+        installer.store.pending.return_value = None
+        self.enterContext(patch('cytv.gen2_pc_reboot._clock_session', return_value=None))
+        installer.remote.run.return_value = '{"returnValue":false,"reason":"restart-unverified"}'
+        with self.assertRaisesRegex(UserError, 'TV restart could not be verified') as error:
+            Installer.recover_root_update(installer)
+        self.assertEqual('restart-unverified', error.exception.reason_code)
+
+        installer.remote.run.return_value = '{"returnValue":false,"reason":"restart-required"}'
+        with self.assertRaisesRegex(UserError, 'Restart the TV completely') as error:
+            Installer.recover_root_update(installer)
+        self.assertEqual('restart-required', error.exception.reason_code)
+
+        installer.remote.run.return_value = '{"returnValue":false,"reason":"private TV details"}'
+        with self.assertRaisesRegex(UserError, 'Root update recovery could not continue'):
+            Installer.recover_root_update(installer)
+
+    def test_root_update_diagnostic_distinguishes_rollback_and_missing_ssh_exit(self):
+        from unittest.mock import Mock
+        from cytv import diagnostics
+        from cytv.errors import TVCommandError, UserError
+        from cytv.operations import Installer
+
+        installer = Mock(profile={'edition': 'root'})
+        installer.store.pending.return_value = None
+        self.enterContext(patch('cytv.gen2_pc_reboot._clock_session', return_value=None))
+        for reason in ('root-update-rollback-outcome-unknown', 'ssh-exit-status-missing', 'user-error'):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                installer.remote.run.side_effect = TVCommandError(-1) if reason == 'ssh-exit-status-missing' else None
+                supplied = reason if reason != 'user-error' else 'PRIVATE ATTACHMENT'
+                installer.remote.run.return_value = json.dumps({'returnValue': False, 'reason': supplied})
+                with self.assertRaisesRegex(UserError, 'Root update recovery could not continue') as error:
+                    Installer.recover_root_update(installer)
+                report = json.loads(diagnostics.create_report(state.Store(tmp), 'recover-root-update',
+                                    state.target('192.0.2.10', 'root'), 'recover-root-update', error.exception).read_text())
+                self.assertEqual(reason, report['reason_code'])
+                self.assertNotIn('PRIVATE ATTACHMENT', json.dumps(report))
+
+    def test_root_update_carries_elapsed_time_across_invocations(self):
+        from unittest.mock import Mock
+        from cytv.operations import Installer
+        from cytv.errors import UserError
+
+        profile = state.target('192.0.2.10', 'root')
+        session = '11111111-1111-1111-1111-111111111111'
+        token = 'a' * 32
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = Mock(root=True)
+            installer = Installer(remote, state.Store(tmp), profile, tmp, {})
+            remote.run.return_value = json.dumps({'returnValue': False, 'reason': 'restart-required', 'token': token})
+            with patch('cytv.gen2_pc_reboot._clock_session', return_value=session), \
+                    patch('time.monotonic_ns', side_effect=[10**9, 3 * 10**9]), \
+                    patch.object(installer, '_python', return_value='/usr/bin/python3'), \
+                    self.assertRaises(UserError) as error:
+                installer.recover_root_update()
+            self.assertEqual('restart-required', error.exception.reason_code)
+
+            installer = Installer(remote, state.Store(tmp), profile, tmp, {})
+            remote.run.return_value = '{"returnValue":false,"reason":"restart-unverified"}'
+            for current, value in (('22222222-2222-2222-2222-222222222222', 'None'),
+                                   (session, repr((token, 40_000)))):
+                with self.subTest(session=current), \
+                        patch('cytv.gen2_pc_reboot._clock_session', return_value=current), \
+                        patch('time.monotonic_ns', return_value=403 * 10**9), \
+                        patch.object(installer, '_python', return_value='/usr/bin/python3'), \
+                        self.assertRaises(UserError):
+                    installer.recover_root_update()
+                    self.assertIn(f'HOST_RESTART_ELAPSED = {value}\n\ntry:'.encode(),
+                                  remote.run.call_args.kwargs['data'])
+
+            if os.name != 'nt':
+                clock = installer.store.device_path(profile) / 'root-update-restart-clock.json'
+                clock.chmod(0o666)
+                with patch('cytv.gen2_pc_reboot._clock_session', return_value=session), \
+                        patch('time.monotonic_ns', return_value=403 * 10**9), \
+                        patch.object(installer, '_python', return_value='/usr/bin/python3'), \
+                        self.assertRaises(UserError):
+                    installer.recover_root_update()
+                self.assertIn(b'HOST_RESTART_ELAPSED = None\n\ntry:', remote.run.call_args.kwargs['data'])
 
     def test_interrupted_root_update_uses_explicit_recovery(self):
         from unittest.mock import MagicMock
@@ -1024,7 +1110,7 @@ class CLITests(unittest.TestCase):
                     self.assertEqual(code, 2, output)
                     report_path, = (data / 'reports').glob('*.json')
                     report = json.loads(report_path.read_text())
-                    self.assertEqual(report['phase'], 'doctor')
+                    self.assertEqual(report['phase'], 'preflight')
                     self.assertEqual(report['reason_code'], 'root-home-interfaces')
                     self.assertEqual(report['tv'].get('root_compositor_failure'), expected)
                     self.assertEqual(report['tv']['root_native_home_probe'], 'unavailable')
@@ -1306,6 +1392,26 @@ class CLITests(unittest.TestCase):
             self.assertIn('Living room (OLED C3)', output)
             self.assertIn('TV: 192.0.2.20', output)
             self.assertNotIn('Find the IP address', output)
+            self.assertFalse(calls)
+
+    def test_multiple_discovered_tvs_require_an_explicit_choice(self):
+        found = [{'host': '192.0.2.20', 'name': 'Living room'},
+                 {'host': '192.0.2.21', 'name': 'Bedroom'}]
+        with tempfile.TemporaryDirectory() as tmp:
+            code, output, calls = self.run_cli(['--data-dir', tmp], ['', '2', '1', 'n'], search=lambda: found)
+        self.assertEqual(code, 0, output)
+        self.assertIn('TV: 192.0.2.21', output)
+        self.assertNotIn('Enter = first TV', output)
+        self.assertFalse(calls)
+
+    def test_multiple_saved_tvs_require_an_explicit_choice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = state.Store(tmp)
+            for host in ('192.0.2.20', '192.0.2.21'):
+                store.save(state.target(host, 'no-root'))
+            code, output, calls = self.run_cli(['--data-dir', tmp], ['', 'q'])
+            self.assertIn('Enter a number from 0 to 2, or q to quit.', output)
+            self.assertEqual(code, 130, output)
             self.assertFalse(calls)
 
     def test_search_can_be_repeated_then_a_different_tv_selected(self):

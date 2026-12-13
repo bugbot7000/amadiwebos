@@ -2,10 +2,16 @@ import errno
 import re
 
 
+TV_NOT_READY = 'TV is asleep or still starting. Turn it on with the remote and wait for the Home screen.'
 TV_STORAGE_FULL = 'The TV reported insufficient storage space. Free space on the affected TV partition; deleting apps may free a different partition.'
 TV_STORAGE_RAMFS = 'The TV uses ramfs for /tmp, so available temporary storage could not be measured.'
 COMPUTER_STORAGE_FULL = 'Not enough space on this computer. Free space on the system or temporary drive.'
 ROOT_CLEANUP_ACCESS_REQUIRED = 'Some project files require Root access to finish removal.'
+
+ROOT_UPDATE_RECOVERY_REASONS = (
+    'root-update-install-outcome-unknown',
+    'root-update-rollback-outcome-unknown',
+)
 
 
 def is_storage_full(error):
@@ -258,7 +264,7 @@ class TVConnectionError(UserError):
 
 class TVNotReady(TVConnectionError):
     def __init__(self):
-        super().__init__('TV is asleep or still starting. Turn it on with the remote and wait for the Home screen.',
+        super().__init__(TV_NOT_READY,
                          close_code=1008, reason_code='tv-not-ready')
 
 
@@ -270,7 +276,8 @@ def root_restore_failure_details(value):
     check = value.get('restore_check')
     if check in ('native-restore-unverified', 'native-stop-unverified', 'stock-home-unverified',
                  'controller-stop-unverified', 'stock-routing-unverified', 'intent-write-failed',
-                 'stock-foreground-unverified', 'stock-surface-unverified',
+                 'stock-foreground-unavailable', 'stock-foreground-unverified',
+                 'stock-surface-unavailable', 'stock-surface-unverified',
                  'python-select', 'python-binding', 'support-start', 'support-no-diagnostic',
                  'updater-bundle-unverified', 'root-bundle-unverified', 'backend-unverified',
                  'routing-lock-unavailable', 'native-status-unverified', 'retained-attempt-unverified',
@@ -301,6 +308,13 @@ def cleanup_inspect_failure_details(value):
     return {}
 
 
+def process_guard_details(value):
+    if value in ('cmdline-unavailable', 'app-identity', 'interpreter-script-unverified',
+                 'shell-reference', 'owned-path'):
+        return {'process_guard': value}
+    return {}
+
+
 def cleanup_readback_details(value):
     """Allow only fixed cleanup checks, causes and their bounded numeric codes."""
     if not isinstance(value, dict):
@@ -310,7 +324,10 @@ def cleanup_readback_details(value):
                      'activities-list', 'activities-info', 'inputs-list', 'installer-remove'):
         return {}
     rejected = ('negative-reply', 'permission-denied', 'service-missing', 'method-missing')
-    if reason not in (*rejected, 'timeout', 'client-start-failed', 'client-stdin-error', 'client-exit', 'client-signal'):
+    home_reasons = {'home-settings': ('invalid-reply', 'destination-unverified', 'stock-proof-ineligible'),
+                    'home-profiles': ('invalid-reply', 'destination-unverified')}
+    if reason not in (*rejected, 'timeout', 'client-start-failed', 'client-stdin-error', 'client-exit', 'client-signal',
+                      *home_reasons.get(check, ())):
         return {}
     detail = {'check': check, 'reason': reason}
     status = value.get('exit_status')

@@ -1,91 +1,107 @@
 {
   "schema": 1,
-  "version": "1.32.0",
+  "version": "1.34.0",
   "changes": [
     {
-      "pr": 907,
+      "pr": 1028,
       "issues": [],
-      "summary": "Show Ribbon Home over running applications in Root and No-root"
+      "summary": "Fix theme switching in the web preview"
     },
     {
-      "pr": 912,
+      "pr": 1029,
+      "issues": [],
+      "summary": "Show confirmed HDMI signal loss on Root Home"
+    },
+    {
+      "pr": 1030,
       "issues": [
-        315
+        983
       ],
-      "summary": "Observe IR input for Root emergency Home recovery"
+      "summary": "Report read-only TV power-off diagnostics"
     },
     {
-      "pr": 926,
+      "pr": 1032,
       "issues": [
-        922
+        1031
       ],
-      "summary": "Show installer startup progress and the Home response prompt"
+      "summary": "Report the Root removal Home readback refusal"
     },
     {
-      "pr": 928,
+      "pr": 1039,
       "issues": [
-        923
+        1035
       ],
-      "summary": "Declare Quick Start+ support for compositor Root Home"
+      "summary": "Preserve Root inspection failures after verified removal"
     },
     {
-      "pr": 930,
+      "pr": 1040,
       "issues": [
-        702
+        1036
       ],
-      "summary": "Retry Root guardian heartbeat reads after atomic replacement"
+      "summary": "Match LG Dashboard HDMI status for direct EIM replies"
     },
     {
-      "pr": 931,
+      "pr": 1043,
       "issues": [
-        917
+        1041
       ],
-      "summary": "Resume No-root removal after a factory tmp mode change"
+      "summary": "Recheck the acknowledged Root activation before recovery"
     },
     {
-      "pr": 932,
+      "pr": 1044,
+      "issues": [],
+      "summary": "Select Home transition cases and measure installer support outcomes"
+    },
+    {
+      "pr": 1045,
       "issues": [
-        925
+        878,
+        964
       ],
-      "summary": "Fix No-root removal when webOS reuses its boot ID (#925)"
+      "summary": "Show the current installer result and retain earlier failures in issue drafts"
     },
     {
-      "pr": 933,
+      "pr": 1046,
       "issues": [],
-      "summary": "Allow the direct Root QA suite 60 minutes to finish"
+      "summary": "Capture symptom-specific Home Helper diagnostics"
     },
     {
-      "pr": 934,
+      "pr": 1047,
       "issues": [],
-      "summary": "Fix RC boot-proof merge and browser and Windows test fixtures"
+      "summary": "Redesign TV settings and remote navigation for Root and No-root"
     },
     {
-      "pr": 935,
+      "pr": 1048,
       "issues": [],
-      "summary": "Keep cold Root Ribbon over the foreground app"
+      "summary": "Show verified Home, package and pending recovery evidence"
     },
     {
-      "pr": 938,
+      "pr": 1049,
       "issues": [],
-      "summary": "Verify an inert Ribbon companion for direct Root signing"
+      "summary": "Bound SSH waits and reduce repeated installer and Home work"
     },
     {
-      "pr": 941,
+      "pr": 1050,
       "issues": [],
-      "summary": "Prepare combined Home startup performance for signed device QA"
+      "summary": "Simplify TV discovery, setup and maintenance across installers"
     },
     {
-      "pr": 942,
+      "pr": 1051,
       "issues": [],
-      "summary": "Stabilize the RC weather geometry check and skip unselected Homebrew"
+      "summary": "Stabilize CI tests for Home, guardian and rollback"
+    },
+    {
+      "pr": 1052,
+      "issues": [],
+      "summary": "Honor the SSH deadline and fix the Windows RC1 fixture"
     }
   ],
   "excluded": [],
-  "acceptance": "Scoped shipment authorized by the maintainer on 2026-12-03 after reviewing the recorded C3 result. OLED55C3RLA, firmware 43.21.71, SDK 11.2.0, Mac arm64 installer. Verified clean removal and software restart, fresh Root 0.28.2 and System Updater 1.2.13 / bundled Engine 1.2.21, identical saved profile, and paired remote Home/Back over the same YouTube card. Signed Root SHA-256 3a9dd71f80375d1c242141a5a711924227422d448adc2529652026c98159a031 and System engine SHA-256 5e3462d6d44193fc5de6e45e7c165d65da333cf99591a40ee6dddc8f3cdc30e6. First contentful paint 4.538 s, usable cards 4.829 s, Back 0.266 s. Cold performance investigation is deferred. This C3 in-place System replacement was refused before installing because its historical archive was missing. No exact RC3 retained rollback, dedicated IR hardware, selected shared-renderer fault, or final No-root hardware result is claimed. See #929 for prior scoped hardware observations, incomplete cases, and final signed inputs. Homebrew is excluded. Final RC4 Mac ARM64 embedded payload files independently matched RC3 byte for byte. The candidate change affects only release metadata validation and its test; C3 observations are reused against identical TV files.",
+  "acceptance": "Project OLED55C3RLA, firmware 43.21.71 / webOS SDK 11.2.0, Magic Remote model unknown. The pinned macOS ARM64 payload matched the signed System bundle. Nine selected cases passed, including ordinary Root/No-root setup and removal, physical Settings, first No-root Home after power-on, retained signed Root update/rollback, fresh Root Engine startup and baseline restoration. The duplicate Root Home screen seen on v1.33.0 did not reproduce on two observed RC2 startups. The maintainer explicitly deferred real Android TV discovery (N01-A) and the remaining HDMI comparison and powered-without-signal conditions (R03-B) to post-release user testing. See the [C3 results, hashes and limitations](https://github.com/Razdva122/clean-your-tv-lg-webos/pull/1042#c3-qa-exit-reconciliation).",
   "build": {
-    "run_id": 47162614688,
+    "run_id": 48053375233,
     "attempt": 1,
-    "source": "94f71a13e9c885e1b547e12d29e57ccd20bb2a14"
+    "source": "6f5116df25464a6842ccf7aef69f3c1b84f04b81"
   },
-  "acceptance_build": "47162614688:1"
+  "acceptance_build": "48053375233:1"
 }

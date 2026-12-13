@@ -12,6 +12,10 @@ const info = JSON.parse(fs.readFileSync(path.join(directory, 'appinfo.json')));
 const [width, height] = info.resolution.split('x').map(Number);
 let origin;
 const contextURI = 'luna://com.gathin.tvhome.renewal/ribbonPresentationContext';
+const webOS2UA =
+  'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/538.2 (KHTML, like Gecko) Large Screen WebAppManager Safari/538.2';
+const webOS6UA =
+  'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Safari/537.36 WebAppManager';
 const dismissURI = 'luna://com.gathin.tvhome.renewal/presentationDismissed';
 const mime = {
   '.js': 'application/javascript',
@@ -25,10 +29,11 @@ const mime = {
   '.ttf': 'font/ttf'
 };
 
-async function home(browser) {
+async function home(browser, userAgent) {
   const page = await browser.newPage({
     viewport: { width, height },
     locale: 'en-US',
+    userAgent,
     deviceScaleFactor: 1
   });
   page.setDefaultTimeout(7500);
@@ -116,7 +121,8 @@ async function home(browser) {
               .then((result) => this.onservicecallback(JSON.stringify(result)));
             return;
           }
-          native.calls.push({ uri, payload: JSON.parse(raw) });
+          const payload = JSON.parse(raw);
+          native.calls.push({ uri, payload });
           let reply = {
             returnValue: false,
             errorText: 'Service not registered'
@@ -130,15 +136,43 @@ async function home(browser) {
             }
           }
           if (uri === dismissURI) reply = { returnValue: true };
+          if (uri.endsWith('/homeStatus'))
+            reply = { returnValue: true, enabled: true };
+          if (uri.endsWith('/openLGHome')) {
+            native.replyToVisit = (returnValue) => {
+              delete native.replyToVisit;
+              this.onservicecallback(JSON.stringify({ returnValue }));
+            };
+            return;
+          }
           if (uri.endsWith('/restoreProfile')) {
-            native.releaseStartup = () =>
+            const finish = () =>
               this.onservicecallback(
-                JSON.stringify({ returnValue: true, result: null })
+                JSON.stringify({
+                  returnValue: true,
+                  result: payload.startup ? { startupState: null } : null
+                })
               );
+            if (native.startupReleased) setTimeout(finish, 0);
+            else
+              native.releaseStartup = () => {
+                native.startupReleased = true;
+                finish();
+              };
             return;
           }
           if (uri.endsWith('/getSystemInfo'))
             reply = { returnValue: true, UHD: false };
+          if (
+            uri === 'luna://com.webos.applicationManager/launch' &&
+            JSON.parse(raw).id.startsWith('test.window.')
+          ) {
+            native.replyToLaunch = (returnValue) => {
+              delete native.replyToLaunch;
+              this.onservicecallback(JSON.stringify({ returnValue }));
+            };
+            return;
+          }
           setTimeout(() => this.onservicecallback(JSON.stringify(reply)), 0);
         }
         cancel() {}
@@ -194,7 +228,7 @@ async function paint(page) {
     };
   }, image);
 }
-async function start(page, reason) {
+async function start(page, reason, focused = '#tiles .focused') {
   await page.waitForFunction(() => !!tvFixture.releaseStartup);
   const early = Object.keys(reason).length === 0;
   if (early) await event(page, 'webOSLaunch', {});
@@ -204,11 +238,19 @@ async function start(page, reason) {
     0,
     'cold package is transparent before profile readiness'
   );
-  await page.evaluate(() => tvFixture.releaseStartup());
-  await page.waitForFunction(() => window.RootLauncherRendered === true);
+  await page.waitForFunction(() => {
+    if (window.RootLauncherRendered === true) return true;
+    if (tvFixture.releaseStartup) {
+      // A legacy null startup reply causes one plain profile request.
+      const release = tvFixture.releaseStartup;
+      delete tvFixture.releaseStartup;
+      release();
+    }
+    return false;
+  });
   if (!early) await event(page, 'webOSLaunch', reason);
   await mode(page, 'full');
-  await page.locator('#tiles .focused').waitFor();
+  await page.locator(focused).waitFor();
   assert.equal(
     (await paint(page)).min,
     255,
@@ -421,6 +463,152 @@ async function lifecycle(browser) {
     await page.close();
   }
 }
+async function appHandoff(browser, userAgent = webOS6UA) {
+  const { page, errors } = await home(browser, userAgent);
+  const counters = () =>
+    page.evaluate(() => [tvFixture.closes, tvFixture.hides]);
+  const startApp = async () => {
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !!tvFixture.replyToLaunch);
+  };
+  const reply = (ok) => page.evaluate((ok) => tvFixture.replyToLaunch(ok), ok);
+  try {
+    await start(page, {});
+    await startApp();
+    await reply(false);
+    await mode(page, 'full');
+    assert.deepEqual(
+      await counters(),
+      [0, 0],
+      'rejected launch keeps Home open'
+    );
+
+    await startApp();
+    await event(page, 'webOSRelaunch', {});
+    await reply(true);
+    await mode(page, 'full');
+    assert.deepEqual(
+      await counters(),
+      [0, 0],
+      'older launch cannot close relaunched Home'
+    );
+
+    await page.keyboard.press('ArrowRight');
+    await startApp();
+    const focused = await page.locator('#tiles .focused').textContent();
+    await visibility(page, true);
+    await mode(page, 'closed');
+    await reply(true);
+    assert.deepEqual(
+      await counters(),
+      [1, 0],
+      'Home closes its popup after app launch even if visibility changed first'
+    );
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#tiles .focused').textContent(), focused);
+    assert.equal(await page.evaluate(() => !!tvFixture.replyToLaunch), false);
+
+    // A real popup close loses the JS context. Reload the document in the same
+    // app origin to check focus survives the next cold Home.
+    await page.reload();
+    await start(page, {});
+    await physical(page, 1, true);
+    await mode(page, 'full');
+    assert.equal(await page.locator('#tiles .focused').count(), 1);
+    assert.equal(await page.locator('#tiles .focused').textContent(), focused);
+    await page.locator('#btnSettings').hover();
+    await page.locator('#btnSettings.is-focused').waitFor();
+    await page.keyboard.press('Escape');
+    await mode(page, 'closed');
+    assert.deepEqual(await counters(), [1, 0], 'Back releases popup focus');
+    await page.reload();
+    await start(page, {}, '#btnSettings.is-focused');
+    assert.equal(await page.locator('#tiles .focused').count(), 0);
+    assert.deepEqual(errors, []);
+    console.log(
+      'PASS app handoff, hidden keys, stale launch, restored focus, and Back',
+      userAgent
+    );
+  } finally {
+    await page.close();
+  }
+}
+async function stockHomeHandoff(browser, ribbon = false) {
+  const { page, errors } = await home(browser);
+  const counters = () =>
+    page.evaluate(() => [tvFixture.closes, tvFixture.hides]);
+  const visit = async () => {
+    await page.locator('#homeVisit').click();
+    await page.waitForFunction(() => !!tvFixture.replyToVisit);
+  };
+  const reply = (ok) => page.evaluate((ok) => tvFixture.replyToVisit(ok), ok);
+  try {
+    await start(page, {});
+    if (ribbon) await theme(page, 'builtin:ribbon');
+    await physical(page, 11, true);
+    await mode(page, ribbon ? 'overlay' : 'full');
+    await page.locator('#btnSettings').click();
+    await mode(page, 'full');
+
+    await visit();
+    await reply(false);
+    assert(await page.locator('#settingsMain').isVisible());
+    assert.match(
+      await page.locator('#homeRoutingStatus').textContent(),
+      /Could not open LG Home/
+    );
+    assert.deepEqual(
+      await counters(),
+      [0, 0],
+      'rejected visit keeps the popup'
+    );
+
+    await visit();
+    await physical(page, 12, true);
+    await reply(true);
+    await page.locator('#settingsMain').waitFor({ state: 'hidden' });
+    await mode(page, ribbon ? 'overlay' : 'full');
+    assert.deepEqual(
+      await counters(),
+      [0, 0],
+      'a newer Home cannot be closed by an older reply'
+    );
+
+    await page.locator('#btnSettings').hover();
+    await page.locator('#btnSettings.is-focused').click();
+    await visit();
+    if (ribbon) await visibility(page, true);
+    await reply(true);
+    await page.locator('#settingsMain').waitFor({ state: 'hidden' });
+    assert.deepEqual(
+      await counters(),
+      [1, 0],
+      'accepted stock visit removes the native popup'
+    );
+    await mode(page, 'closed');
+    const changedRoute = await page.evaluate(() =>
+      tvFixture.calls.some((c) => c.uri.endsWith('/setHomeControl'))
+    );
+    assert.equal(
+      changedRoute,
+      false,
+      'stock visit preserves the saved Home route'
+    );
+    await page.reload();
+    await start(page, {}, '#btnSettings.is-focused');
+    await physical(page, 13, true);
+    await mode(page, ribbon ? 'overlay' : 'full');
+    assert.deepEqual(errors, []);
+    console.log(
+      'PASS Open LG Home popup handoff',
+      ribbon ? 'Ribbon' : 'Classic'
+    );
+  } finally {
+    await page.close();
+  }
+}
+
 async function video(browser) {
   const { page, errors } = await home(browser);
   try {
@@ -556,7 +744,14 @@ async function video(browser) {
   });
   try {
     const failures = [];
-    const scenarios = [lifecycle, video];
+    const scenarios = [
+      (browser) => appHandoff(browser, webOS2UA),
+      appHandoff,
+      stockHomeHandoff,
+      (browser) => stockHomeHandoff(browser, true),
+      lifecycle,
+      video
+    ];
     if (info.cytvPreparesHome) {
       scenarios.push(() =>
         require('./no-root-profile-prefetch.cjs')(

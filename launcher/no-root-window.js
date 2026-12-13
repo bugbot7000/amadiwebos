@@ -3,7 +3,17 @@
   'use strict';
   var native = window.webOSSystem || window.PalmSystem;
   var service = 'luna://com.gathin.tvhome.renewal/';
+  // On webOS TV 2.x the popup plane releases focus on surface removal.
+  // TV 6.x can also retain input focus after a popup is hidden.
+  var closeOnDismiss =
+    native &&
+    window.navigator &&
+    /\bWeb0S\b.*\b(?:AppleWebKit\/538\.2\b|Chrome\/79\.).*\bWebAppManager\b/.test(
+      window.navigator.userAgent
+    );
+  var focusKey = 'tvhome.popup-return-focus.v1';
   var revision = 0,
+    activation = 0,
     pending,
     route,
     clearView,
@@ -100,6 +110,7 @@
     passive = false;
     cancelPrepareCheck();
     pending = request;
+    ++activation;
     ++revision;
     if (route) route();
   }
@@ -111,21 +122,28 @@
     checking = false;
     if (clearView) clearView();
   }
-  document.addEventListener('visibilitychange', function () {
-    if (document.hidden) hide();
+  window.HomePageVisibility.onChange(function () {
+    if (window.HomePageVisibility.isHidden()) hide();
   });
-  window.addEventListener('pagehide', hide);
+  window.addEventListener('pagehide', function () {
+    coldReceived = true;
+    hide();
+  });
   window.addEventListener('blur', function () {
     if (pending || checking) hide();
   });
   var initial = params(native && native.launchParams);
-  if (!native || (initial && Object.keys(initial).length)) receive(initial);
+  if (!native || (initial && Object.keys(initial).length)) {
+    coldReceived = true;
+    receive(initial);
+  }
   document.addEventListener(
     'webOSLaunch',
     function (event) {
       if (coldReceived) return;
+      // Visibility can change before WAM delivers the first launch request.
       coldReceived = true;
-      if (!revision) receive(event.detail || (native && native.launchParams));
+      receive(event.detail || (native && native.launchParams));
     },
     true
   );
@@ -138,7 +156,7 @@
     true
   );
 
-  window.installNoRootWindow = function (call) {
+  window.installNoRootWindow = function (call, readFocus, restoreFocus) {
     var mode = 'closed',
       generation = null,
       underlay = false,
@@ -184,10 +202,11 @@
         (mode === 'closed' && !checking)
       )
         return false;
-      var previous = generation;
+      return releaseWindow(generation);
+    }
+    function releaseWindow(previous, closePopup) {
+      ++activation;
       hide();
-      if (native && typeof native.hide === 'function') native.hide();
-      else if (native) window.close();
       if (previous !== null)
         call(
           service + 'presentationDismissed',
@@ -195,6 +214,19 @@
           function () {},
           1200
         );
+      if (native) {
+        if (closeOnDismiss || closePopup) {
+          if (ready)
+            try {
+              window.localStorage.setItem(
+                focusKey,
+                JSON.stringify(readFocus())
+              );
+            } catch (_) {}
+          window.close();
+        } else if (typeof native.hide === 'function') native.hide();
+        else window.close();
+      }
       return true;
     }
     function ribbon() {
@@ -219,6 +251,14 @@
       boot = visibleBoot;
       backgrounded = false;
       paint(next);
+      try {
+        var saved = window.localStorage.getItem(focusKey);
+        if (saved !== null) {
+          window.localStorage.removeItem(focusKey);
+          var focus = params(saved);
+          if (focus) restoreFocus(focus);
+        }
+      } catch (_) {}
       if (native && typeof native.activate === 'function') native.activate();
       if (boot)
         window.requestAnimationFrame(function () {
@@ -377,7 +417,17 @@
         });
       },
       token: function () {
-        return revision;
+        return { activation: activation, generation: generation };
+      },
+      dismissAfterLaunch: function (launch, closePopup) {
+        // An external app can hide Home before SAM acknowledges its launch.
+        // Only a newer activation or dismissal revokes this handoff.
+        if (
+          launch.activation !== activation ||
+          (!closeOnDismiss && !closePopup && mode === 'closed' && !checking)
+        )
+          return false;
+        return releaseWindow(launch.generation, closePopup);
       },
       settings: function (open) {
         if (open && mode === 'overlay') {

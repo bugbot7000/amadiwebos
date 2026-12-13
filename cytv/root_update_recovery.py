@@ -1,15 +1,141 @@
 """Continue a standalone Root update with an independently observed new install."""
-from .root_rollback_recovery import STANDALONE_SOURCES
+import json
+import os
+import re
+import stat
+import time
 
+from .errors import LocalRecoveryError
+from .root_rollback_recovery import STANDALONE_SOURCES
+from .state import private_write
+
+
+RESTART_TOKEN = re.compile(r'[a-f0-9]{32}')
 
 SCRIPT = STANDALONE_SOURCES + r'''
 import shutil
 
 STOCK = 'com.webos.app.home'
 KERNEL_ID = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
+SESSION_TOKEN = r'[a-f0-9]{32}'
+BOOT_STATE = Path('/tmp/clean-your-tv-root-boot')
+RESTART_ROOT = Path('/run')
+PROC_MOUNTS = Path('/proc/mounts')
+HOST_RESTART_ELAPSED = None
 
 
-def stopped_before_recovery(device, transaction, current=None):
+class RestartUnverified(ValueError):
+    pass
+
+
+class RestartRequired(ValueError):
+    pass
+
+
+class InstallerOutcomeUnknown(ValueError):
+    def __init__(self, *, rollback):
+        self.reason = ('root-update-rollback-outcome-unknown' if rollback
+                       else 'root-update-install-outcome-unknown')
+        super().__init__('Recovery installer outcome unknown; Root update recovery requires inspection')
+
+
+def require_volatile_directory(path, mountpoint):
+    info = path.lstat()
+    mounts = re.findall(r'^\S+ ' + re.escape(mountpoint) + r' (\S+) ',
+                        PROC_MOUNTS.read_text(), re.MULTILINE)
+    if (mounts not in (['tmpfs'], ['ramfs']) or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX)):
+        raise ValueError('Unsafe volatile storage')
+
+
+def startup_session(kernel):
+    # The pinned runtime publishes both records. Never create a session as
+    # part of observing it, and reject directories under an unsafe /tmp.
+    require_volatile_directory(BOOT_STATE.parent, '/tmp')
+    info = BOOT_STATE.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError('Unsafe Root startup state')
+    session = json.loads(read(BOOT_STATE / 'session.json', limit=4096))
+    if (not isinstance(session, dict) or set(session) != {'version', 'kernel', 'token'}
+            or type(session['version']) is not int or session['version'] != 1
+            or session['kernel'] != kernel or not isinstance(session['token'], str)
+            or not re.fullmatch(SESSION_TOKEN, session['token'])):
+        raise ValueError('Invalid Root startup session')
+    boot = kernel + ':session-' + session['token']
+    normal = json.loads(read(BOOT_STATE / 'normal.json', limit=4096))
+    if normal != {'version': 1, 'boot': boot} or type(normal['version']) is not int:
+        raise ValueError('Matching Root startup marker required')
+    return boot
+
+
+def boot_uptime():
+    # A time namespace can change /proc/uptime without a new TV boot.
+    try:
+        offsets = Path('/proc/self/timens_offsets').read_text()
+    except FileNotFoundError:
+        pass  # Older kernels have no time namespaces.
+    else:
+        if not re.search(r'^boottime[ \t]+0[ \t]+0[ \t]*$', offsets, re.MULTILINE):
+            raise ValueError('Untrusted TV uptime')
+    value = Path('/proc/uptime').read_text().strip()
+    match = re.fullmatch(r'([0-9]{1,12})\.([0-9]{2})[ \t]+[0-9]+\.[0-9]{2}', value)
+    if not match:
+        raise ValueError('Invalid TV uptime')
+    return int(match[1] + match[2])
+
+
+def observe_restart(audit, transaction, kernel):
+    # The original Root startup hook may be disabled while the package result
+    # is unknown. Establish an independent witness for this recovery instead.
+    if not re.fullmatch(SESSION_TOKEN, transaction):
+        raise ValueError('Invalid Root recovery transaction')
+    require_volatile_directory(RESTART_ROOT, '/run')
+    name = 'restart-' + transaction
+    witnesses = type(audit)(RESTART_ROOT / 'clean-your-tv-root-update', uid=audit.uid)
+    marker = witnesses.read(name)
+    if marker is not None and (not isinstance(marker, dict) or set(marker) != {'token'}
+                               or not isinstance(marker['token'], str)
+                               or not re.fullmatch(SESSION_TOKEN, marker['token'])):
+        raise ValueError('Invalid Root restart marker')
+    proof = audit.read(name)
+    if proof is not None:
+        if (not isinstance(proof, dict) or set(proof) != {'kernel', 'token', 'uptime', 'verified', 'armed'}
+                or proof['kernel'] != kernel
+                or not isinstance(proof['token'], str) or not re.fullmatch(SESSION_TOKEN, proof['token'])
+                or type(proof['uptime']) is not int or proof['uptime'] < 0
+                or type(proof['verified']) is not bool or type(proof['armed']) is not bool
+                or (proof['verified'] and not proof['armed'])):
+            raise ValueError('Invalid Root restart witness')
+        if marker is not None and (marker['token'] != proof['token'] or proof['verified']):
+            raise ValueError('Root restart witness conflicts')
+        if proof['verified']:
+            return
+        if proof['armed'] and marker is not None:
+            raise RestartRequired(marker['token'])
+
+    now = boot_uptime()
+    if proof is not None and proof['armed']:
+        limit = proof['uptime']
+        if HOST_RESTART_ELAPSED is not None and HOST_RESTART_ELAPSED[0] == proof['token']:
+            elapsed = HOST_RESTART_ELAPSED[1]  # Centiseconds, bounded by the SSH round trips.
+            # Allow for clock drift and uptime sampling granularity.
+            limit += max(0, elapsed * 999 // 1000 - 200)
+        if now < limit:
+            audit.write(name, dict(proof, verified=True))
+            return
+    # An absent marker without an uptime reset is ambiguous. Record a fresh
+    # baseline and leave the original installation attempt untouched.
+    if marker is None:
+        marker = {'token': uuid.uuid4().hex}
+    proof = {'kernel': kernel, 'token': marker['token'], 'uptime': now, 'verified': False, 'armed': False}
+    audit.write(name, proof)
+    witnesses.write(name, marker)
+    audit.write(name, dict(proof, armed=True))
+    raise RestartRequired(marker['token'])
+
+
+def stopped_before_recovery(device, transaction, current=None, *, audit=None):
     root = device.root_state
     if json.loads(read(root / 'update-block.json')) != {'transaction': transaction}:
         raise ValueError('Matching Home reservation required')
@@ -17,20 +143,43 @@ def stopped_before_recovery(device, transaction, current=None):
     if not isinstance(ticket, dict):
         raise ValueError('Invalid update Home suspension ticket')
     if current is None:
-        current = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-    previous = ticket.get('boot')
-    previous = previous.split(':', 1)[0] if isinstance(previous, str) else ''
+        try:
+            current = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        except OSError:
+            raise RestartUnverified('Verified restart after Root Home suspension required') from None
+    boot = ticket.get('boot')
+    previous = re.fullmatch(f'({KERNEL_ID})(?::session-({SESSION_TOKEN}))?', boot) if isinstance(boot, str) else None
     if (ticket.get('transaction') != transaction or ticket.get('attempted') is not False
             or 'suspended' not in ticket or 'outcome' in ticket or ticket.get('suspend_result') not in ('restored', 'absent')
-            or not re.fullmatch(KERNEL_ID, previous) or not re.fullmatch(KERNEL_ID, current)
-            or current == previous):
-        raise ValueError('Verified restart after Root Home suspension required')
+            or previous is None):
+        raise ValueError('Invalid Root Home suspension evidence')
+    if not re.fullmatch(KERNEL_ID, current):
+        raise RestartUnverified('Verified restart after Root Home suspension required')
     suspended = ticket['suspended']
     if suspended is not None and (not isinstance(suspended, dict)
                                   or suspended.get('phase') != 'disabled'
                                   or suspended.get('enabled') is not False):
         raise ValueError('Disabled Home suspension required')
-    return suspended, current
+    if current != previous[1]:
+        return suspended, current
+    if previous[2] is not None:
+        try:
+            session = startup_session(current)
+        except (OSError, ValueError):
+            pass
+        else:
+            if session != boot:
+                return suspended, session
+    if audit is not None:
+        try:
+            observe_restart(audit, transaction, current)
+        except RestartRequired:
+            raise
+        except (OSError, ValueError):
+            pass
+        else:
+            return suspended, current
+    raise RestartUnverified('Verified restart after Root Home suspension required')
 
 
 def restore_stock_setting(device, store, transaction, suspended, boot, call):
@@ -70,11 +219,14 @@ def restore_stock_setting(device, store, transaction, suspended, boot, call):
     if recovering:
         # Boot may have started restoring a previously disabled route before
         # Settings could supply the stock value. Only finish that off transition.
+        intent_boot = intent.get('boot')
+        if isinstance(intent_boot, str) and ':' not in boot:
+            intent_boot = intent_boot.partition(':')[0]
         if (not isinstance(suspended, dict) or suspended.get('phase') != 'disabled'
                 or suspended.get('enabled') is not False
                 or type(suspended.get('generation')) is not int or type(intent.get('generation')) is not int
                 or intent['generation'] <= suspended['generation']
-                or not isinstance(intent.get('boot'), str) or intent['boot'].split(':', 1)[0] != boot):
+                or intent_boot != boot):
             raise ValueError('Matching post-restart Home recovery required')
     elif intent is not None and intent.get('phase') != 'disabled':
         raise ValueError('Disabled Root Home required')
@@ -104,7 +256,6 @@ def prepare_recovery(device, tx, audit):
     from updater.luna import call
     from updater.package import inspect_package, safe_bytes, verify_payload
 
-    suspended, boot = stopped_before_recovery(device, tx['id'])
     device.integrity()
     try:
         device.require_components()
@@ -128,11 +279,18 @@ def prepare_recovery(device, tx, audit):
     if (idle.get('returnValue') is not True or idle.get('subscribed') is not True
             or idle.get('status', {}).get('apps') != []):
         raise ValueError('Idle webOS package installer required')
+    suspended, boot = stopped_before_recovery(device, tx['id'], audit=audit)
     if restore_stock_setting(device, audit, tx['id'], suspended, boot, call):
         device.restore_route()
     route = device.routing_status()
     if route.get('safe') is not True or route.get('active') is not False:
         raise ValueError('Verified LG Home routing required')
+
+
+def rollback_outcome_unknown(tx):
+    rollback = tx['rollbackEvidence']
+    return (tx['phase'] == 'recovery-required' and tx['rollbackAttempted']
+            and rollback['submitted'] is not None and rollback['terminal'] is None)
 
 
 def recover_update(manager, device, store, ownership, check, app, observe, close):
@@ -161,7 +319,9 @@ def recover_update(manager, device, store, ownership, check, app, observe, close
                 terminal = evidence['terminal']
                 if (not terminal or terminal['success'] is not True or evidence['submitted'] != submitted
                         or not terminal_install({'completed': True, 'event': terminal.get('event')}, app)):
-                    raise ValueError('Recovery installer outcome unknown; retain recovery data')
+                    raise InstallerOutcomeUnknown(rollback=False)
+                if rollback_outcome_unknown(tx):
+                    raise InstallerOutcomeUnknown(rollback=True)
                 if tx['phase'] not in ('installing', 'awaiting-launch', 'verifying', 'complete',
                                        'rolling-back', 'verifying-rollback', 'rolled-back'):
                     raise ValueError('Root Updater recovery requires inspection')
@@ -199,7 +359,7 @@ def recover_update(manager, device, store, ownership, check, app, observe, close
             result = observe(app, package, timeout=180, on_ready=on_ready,
                              on_accepted=lambda event: audit.write('installer-accepted-' + tx['id'], event))
             if tx.get('installRecovery') != name or not terminal_install(result, app):
-                raise ValueError('Recovery installer outcome unknown; retain recovery data')
+                raise InstallerOutcomeUnknown(rollback=False)
             tx['installEvidence']['terminal'] = {'success': True, 'event': result['event']}
             tx = manager._save(tx)
             tx = manager._terminal(tx)
@@ -222,6 +382,8 @@ def wait_for_recovery(manager, tx, ownership, lease_id, *, timeout, sleep=time.s
         if (phase in ('complete', 'rolled-back') and current.get('homeResumePhase') == phase
                 and lease['terminal'] and lease['stage'] == phase):
             return phase
+        if rollback_outcome_unknown(current):
+            raise InstallerOutcomeUnknown(rollback=True)
         if phase == 'recovery-required' or time.monotonic() >= stop:
             raise ValueError('Root update recovery requires inspection')
         sleep(.25)
@@ -263,5 +425,74 @@ def entry():
 '''
 
 
-def program():
-    return SCRIPT + '\nentry()\n'
+def program(elapsed=None):
+    return SCRIPT + f'\nHOST_RESTART_ELAPSED = {elapsed!r}\n' + r'''
+try:
+    entry()
+except RestartRequired as error:
+    print(json.dumps({'returnValue': False, 'reason': 'restart-required', 'token': error.args[0]}), flush=True)
+except RestartUnverified:
+    print(json.dumps({'returnValue': False, 'reason': 'restart-unverified'}), flush=True)
+except InstallerOutcomeUnknown as error:
+    print(json.dumps({'returnValue': False, 'reason': error.reason}), flush=True)
+'''
+
+
+def _observation(path, session):
+    try:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 1024
+                or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or (os.name != 'nt' and (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600))):
+            return None
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+        with os.fdopen(os.open(path, flags), 'rb') as stream:
+            opened = os.fstat(stream.fileno())
+            if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                return None
+            record = json.loads(stream.read(1024))
+    except (OSError, ValueError):
+        return None
+    if (isinstance(record, dict) and record.get('session') == session
+            and isinstance(record.get('token'), str) and RESTART_TOKEN.fullmatch(record['token'])
+            and type(record.get('observed')) is int and record['observed'] >= 0):
+        return record
+    return None
+
+
+def run(installer, command):
+    from .gen2_pc_reboot import _clock_session
+
+    session = _clock_session()
+    path = None
+    if session:
+        try:
+            path = installer.store._capsule_directory(installer.profile) / 'root-update-restart-clock.json'
+        except LocalRecoveryError:
+            pass
+    observation = _observation(path, session) if path is not None else None
+    before = time.monotonic_ns()
+    elapsed = None
+    if observation is not None and before >= observation['observed']:
+        elapsed = (observation['token'], (before - observation['observed']) // 10_000_000)
+    reply = json.loads(installer.remote.run(command, data=program(elapsed).encode(), timeout=570))
+    after = time.monotonic_ns()
+
+    restart = {'returnValue': False, 'reason': 'restart-required'}
+    token = reply.get('token') if isinstance(reply, dict) else None
+    if isinstance(token, str) and RESTART_TOKEN.fullmatch(token) and reply == dict(restart, token=token):
+        # A timestamp taken after the TV acknowledged arming is an upper bound
+        # on when it measured uptime. A repeated refusal can keep the earlier bound.
+        if path is not None and (elapsed is None or elapsed[0] != token):
+            try:
+                private_write(path, json.dumps(dict(session=session, token=token, observed=after)).encode())
+            except OSError:
+                pass  # The TV can still verify a lower uptime without a PC sample.
+        return restart
+    if path is not None and reply in ({'returnValue': True, 'phase': 'complete'},
+                                       {'returnValue': True, 'phase': 'rolled-back'}):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return reply
