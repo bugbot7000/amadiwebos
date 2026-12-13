@@ -54,12 +54,12 @@ jobs:
           restore-keys: zig-0.14.1-${{ runner.os }}-
       # Speed: the TV files (home screen, Home Helper, etc.) build byte-for-byte the same from
       # the same sources, so reuse them when nothing they're built from has changed. The key
-      # covers every file in the repo except the installer's own Python code (cytv/*.py),
-      # keeping the four installer files the TV-file build does use.
+      # covers every file in the repo except the installer's own Python code (cytv/*.py) and
+      # the build setup (.github), keeping the four installer files the TV-file build does use.
       - name: TV files key
         id: tvkey
         run: |
-          key=$( (git ls-files -s | grep -v -E $'\tcytv/[^/]*\\.py$'; \
+          key=$( (git ls-files -s | grep -v -E $'\t(cytv/[^/]*\\.py|\\.github/.*|scripts/amadi-build-host\\.py)$'; \
                   git ls-files -s cytv/__init__.py cytv/package.py cytv/tv_sources.py cytv/translations.py; \
                   python --version; node --version) | shasum -a 256 | cut -c1-40)
           echo "key=tvfiles-${{ runner.os }}-$key" >> "$GITHUB_OUTPUT"
@@ -70,28 +70,23 @@ jobs:
           key: ${{ steps.tvkey.outputs.key }}
       # Terminal installer only (cytv); used by the "Amadi TV Kit - webOS" setup command.
       - if: steps.tvfiles.outputs.cache-hit != 'true'
-        run: python scripts/build-cytv.py
+        run: python scripts/build-cytv.py < /dev/null
       - if: steps.tvfiles.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: build/cytv/payload
           key: ${{ steps.tvkey.outputs.key }}
       - name: Build installer around the reused TV files
+        id: reuse
         if: steps.tvfiles.outputs.cache-hit == 'true'
-        run: |
-          python - <<'PY'
-          import importlib.util, sys
-          from pathlib import Path
-          sys.path[:0] = ['.', 'root-edition']
-          spec = importlib.util.spec_from_file_location('build_cytv', 'scripts/build-cytv.py')
-          bc = importlib.util.module_from_spec(spec); spec.loader.exec_module(bc)
-          payload = Path('build/cytv/payload').resolve()
-          bc.package.verify_payload(payload)
-          import json
-          bc.verify_release_versions(payload, json.loads(Path('release-versions.json').read_text()))
-          print('Reused TV files verified:', payload)
-          bc.build_host(payload, False)
-          PY
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          PYTHONUNBUFFERED: '1'
+        run: python scripts/amadi-build-host.py < /dev/null
+      # Safety net: if reusing failed for any reason, build everything the normal way.
+      - if: steps.tvfiles.outputs.cache-hit == 'true' && steps.reuse.outcome != 'success'
+        run: rm -rf build/cytv/payload dist && python scripts/build-cytv.py < /dev/null
       - name: Package
         run: |
           cd dist
