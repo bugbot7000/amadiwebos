@@ -396,11 +396,24 @@
     doc.body.appendChild(amadi);
     scale();
     root.addEventListener('resize', scale);
+    doc.addEventListener('visibilitychange', scale);
+    // The TV can size the Home window after this page starts, without a resize event.
+    // Recheck the window size every second (does nothing when it has not changed).
+    root.setInterval(scale, 1000);
   }
+  var scaledW = 0, scaledH = 0;
   function scale() {
-    var s = Math.min((root.innerWidth || 1920) / 1920, (root.innerHeight || 1080) / 1080);
-    amadi.style.transform = 'scale(' + s + ')';
-    amadi.style.webkitTransform = amadi.style.transform;
+    var de = doc.documentElement || {};
+    var w = Math.max(root.innerWidth || 0, de.clientWidth || 0);
+    var h = Math.max(root.innerHeight || 0, de.clientHeight || 0);
+    if (w < 320 || h < 180) return; // window not sized yet; keep the last good size
+    if (w === scaledW && h === scaledH) return;
+    scaledW = w;
+    scaledH = h;
+    // Fill the whole window: separate X and Y factors so no edge is left uncovered.
+    var t = 'scale(' + (w / 1920) + ',' + (h / 1080) + ')';
+    amadi.style.transform = t;
+    amadi.style.webkitTransform = t;
   }
 
   // ---------------------------------------------------------------- greeting
