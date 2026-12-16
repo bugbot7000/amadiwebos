@@ -16,10 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # GitHub's Apple Silicon Macs are often unavailable ("capacity constraints"); the
-          # Intel build runs on Apple Silicon Macs through Rosetta.
-          - os: macos-15-intel
-            arch: x64
+          # Apple Silicon build: the kit runs on an Apple Silicon Mac (no Rosetta needed).
+          - os: macos-15
+            arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -50,8 +49,8 @@ jobs:
           path: |
             build/cytv/zig-global-cache
             build/cytv/zig-cache
-          key: zig-0.14.1-${{ runner.os }}-${{ github.sha }}
-          restore-keys: zig-0.14.1-${{ runner.os }}-
+          key: zig-0.14.1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: zig-0.14.1-${{ runner.os }}-${{ runner.arch }}-
       # Speed: the TV files (home screen, Home Helper, etc.) build byte-for-byte the same from
       # the same sources, so reuse them when nothing they're built from has changed. The key
       # covers every file in the repo except the installer's own Python code (cytv/*.py) and
@@ -62,7 +61,7 @@ jobs:
           key=$( (git ls-files -s | grep -v -E $'\t(cytv/[^/]*\\.py|\\.github/.*|scripts/amadi-build-host\\.py)$'; \
                   git ls-files -s cytv/__init__.py cytv/package.py cytv/tv_sources.py cytv/translations.py; \
                   python --version; node --version) | shasum -a 256 | cut -c1-40)
-          echo "key=tvfiles-${{ runner.os }}-$key" >> "$GITHUB_OUTPUT"
+          echo "key=tvfiles-${{ runner.os }}-${{ runner.arch }}-$key" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: tvfiles
         with:
@@ -101,4 +100,4 @@ jobs:
           gh release create "amadi-cli-${GITHUB_RUN_NUMBER}" dist/cytv-amadi-macos.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Amadi webOS installer ${GITHUB_RUN_NUMBER}" \
-            --notes "Built from ${GITHUB_SHA} on the amadi branch. Terminal installer for Mac: cytv-amadi-macos.zip (Intel build; runs on Apple Silicon through Rosetta). Used by the Amadi TV Kit - webOS."
+            --notes "Built from ${GITHUB_SHA} on the amadi branch. Terminal installer for Mac: cytv-amadi-macos.zip (Apple Silicon build). Used by the Amadi TV Kit - webOS."
