@@ -13,7 +13,10 @@ payload = (ROOT / 'build/cytv/payload').resolve()
 bc.package.verify_payload(payload)
 bc.verify_release_versions(payload, json.loads((ROOT / 'release-versions.json').read_text()))
 print('Reused TV files verified:', payload, flush=True)
-if '--desktop' in sys.argv[1:]:
+if '--all' in sys.argv[1:]:
+    # Amadi: console installer (dist/cytv) and the windowed app (dist/desktop/cytv.app).
+    bc.build_host(payload, True)
+elif '--desktop' in sys.argv[1:]:
     # Amadi: build only the windowed app (cytv.app on a Mac), not the console installer.
     from desktop_packaging import build_desktop
     from cytv import __version__
