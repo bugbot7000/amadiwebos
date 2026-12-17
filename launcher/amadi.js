@@ -807,7 +807,46 @@
   var rows = [],
     rowFocus = 0,
     editingRoom = null;
+  var killArmed = false;
+  // Staff option: stop this launcher taking the Home button, open LG Home and close
+  // this window. Turn it back on in Clean Your TV settings > Change Home.
+  function lunaCall(method, payload, done) {
+    var finished = false, b;
+    var t = root.setTimeout(function () { finish(null); }, 6000);
+    function finish(r) {
+      if (finished) return;
+      finished = true;
+      root.clearTimeout(t);
+      done(r);
+    }
+    try {
+      b = new root.PalmServiceBridge();
+      b.onservicecallback = function (raw) {
+        var r = null;
+        try { r = JSON.parse(raw); } catch (_) {}
+        finish(r);
+      };
+      b.call('luna://com.gathin.tvhome.renewal/' + method, JSON.stringify(payload || {}));
+    } catch (_) { finish(null); }
+  }
+  function killLauncher() {
+    killArmed = false;
+    settingsEl.hidden = true;
+    mode = 'off';
+    amadi.hidden = true;
+    var win = root.NoRootHomeWindow, launch = null;
+    try { launch = win && win.token(); } catch (_) {}
+    lunaCall('setHomeControl', { enabled: false }, function () {
+      lunaCall('openLGHome', {}, function (r) {
+        if (r && r.returnValue === true && win) {
+          try { win.dismissAfterLaunch(launch, true); return; } catch (_) {}
+        }
+        try { root.close(); } catch (_) {}
+      });
+    });
+  }
   function openSettings() {
+    killArmed = false;
     mode = 'settings';
     rowFocus = 0;
     editingRoom = null;
@@ -836,6 +875,10 @@
       } },
       { label: 'Show the welcome screen', value: '', act: function () { settingsEl.hidden = true; showWelcome(); } },
       { label: 'Open Clean Your TV settings', value: '', act: function () { hideAmadi(); } },
+      { label: 'Kill launcher (go to LG Home)', value: killArmed ? 'Press OK again to confirm' : '', act: function () {
+        if (!killArmed) { killArmed = true; renderSettings(); return; }
+        killLauncher();
+      } },
       { label: 'Close', value: '', act: closeSettings }
     ];
     settingsEl.innerHTML = '';
@@ -860,6 +903,7 @@
       renderSettings();
       return;
     }
+    if (key === 38 || key === 40) killArmed = false;
     if (key === 38) rowFocus = Math.max(0, rowFocus - 1);
     else if (key === 40) rowFocus = Math.min(rows.length - 1, rowFocus + 1);
     else if (key === KEY_OK) {
