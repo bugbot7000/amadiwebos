@@ -989,6 +989,11 @@ printf '%s' "$cytv_state"
         selected = graphics.probe(self.remote, self.tv_info)
         if selected is None:
             raise UserError('TV graphics capability could not be verified. Installation has not started.', reason_code='graphics-unverified')
+        if self.profile['edition'] != 'root':
+            # Amadi: non-4K TVs report UHD false, which picked the 1280x720 Home. On the
+            # resort's TVs that window sat in the top-left corner of a 1920x1080 screen.
+            # Always install the 1920x1080 Home (the probe result stays in diagnostics).
+            selected = '1920x1080'
         variants = {'1920x1080': {'launcher': 'launcher.ipk', 'root': 'root'},
                     '1280x720': {'launcher': 'launcher-720p.ipk', 'root': 'root-720p'}}
         try:
