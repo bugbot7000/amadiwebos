@@ -22,11 +22,19 @@
     housekeeping: 'Until 5 PM'
   };
   var KEY = 'amadi.settings';
-  var settings = load(KEY, {});
+  // Always read the saved copy: the TV can keep more than one copy of this page alive,
+  // and a copy holding settings in memory would keep showing (and later re-save) an old
+  // room number.
+  function settingsNow() {
+    var v = load(KEY, {});
+    return v && typeof v === 'object' ? v : {};
+  }
   function get(name) {
+    var settings = settingsNow();
     return settings[name] !== undefined ? settings[name] : DEFAULTS[name];
   }
   function set(name, value) {
+    var settings = settingsNow();
     settings[name] = value;
     save(KEY, settings);
   }
@@ -799,6 +807,7 @@
       introTimer = setTimeout(function () { amadi.classList.remove('amadi-intro'); }, 3200);
     }
     amadi.classList.add('amadi-home');
+    renderGreeting();
     placeGreeting();
     focusTile(0);
   }
@@ -1031,6 +1040,10 @@
       if (mode === 'off') goHome();
     };
     doc.addEventListener('visibilitychange', reshow);
+    // Another copy of this page saved a new room number: show it and look up its guest.
+    root.addEventListener('storage', function (e) {
+      if (e.key === KEY) { renderGreeting(); placeGreeting(); refreshGuest(); }
+    });
     doc.addEventListener('webOSRelaunch', function () {
       if (mode === 'notice') endNotice();
       if (mode === 'off') goHome();
