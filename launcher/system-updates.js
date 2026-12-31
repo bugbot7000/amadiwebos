@@ -40,6 +40,12 @@
           });
     }
     function rpc(method, payload) {
+      // Amadi: updates in this TV come from the original project and would remove our home
+      // screen. Ours are installed from the Mac.
+      if (/^(?:check|install|repair)$/.test(method))
+        return Promise.reject(
+          Error('Updates for this TV are installed by Amadi.')
+        );
       return new Promise(function (resolve, reject) {
         var bridge,
           done = false,

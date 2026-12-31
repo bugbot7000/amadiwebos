@@ -78,7 +78,8 @@ for (const url of ['https://github.com/Razdva122/clean-your-tv-lg-webos/releases
                          'scripts/theme_receiver.py', 'scripts/update-permissions.cjs',
                          'scripts/lib/update-permissions.cjs', 'docs/UPDATES.md',
                          'root-edition/ui/root-locales.js', 'native/app/state-permissions.js',
-                         'native/app/contract-events.js', 'screensaver/settings.js'):
+                         'native/app/contract-events.js', 'native/app/websocket.js',
+                         'screensaver/settings.js'):
                 target = source / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((ROOT / name).read_bytes())

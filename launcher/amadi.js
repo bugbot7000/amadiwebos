@@ -1,14 +1,17 @@
 /* Amadi Beach Front Resort home screen for Clean Your TV (webOS).
- * Drawn over the Clean Your TV launcher: welcome screen ("Dear <first name>,") on a
- * blurred photo, then (any button) the home screen: large clock with a blinking colon,
- * date and weather, a time-of-day greeting, room number, rotating tip and a row of five
- * apps. The welcome turns into the home screen by moving and scaling (no fades); every
- * animation uses transform or opacity only, so it stays smooth on slow TV chips.
- * Staff settings: press 2580.
- * Same behaviour and sheet as the Amadi Android launcher (bugbot7000/tvLauncher). */
+ * Drawn over the Clean Your TV launcher: the palm opening and the welcome ("Dear <name>,"),
+ * then (any button) the home screen: clock, greeting, the guest's Wi-Fi password, the phone
+ * numbers and five apps, with promos from the staff portal on the right.
+ * What it looks like and how it moves is in amadi-scene.js; what a web page can't do itself
+ * (volume, turning off, keeping promos) is in renewal-service/amadi.js.
+ * Staff menu: press 580 or 2580. 0000 shows the welcome again.
+ * Same behaviour and sheet as the Amadi Android launcher (bugbot7000/tvLauncher), build 134. */
 (function (root) {
   'use strict';
-  var doc = root.document;
+  var doc = root.document,
+    S = root.AmadiScene;
+  // Shown in the staff menu. The number is that of the installer release (amadi-cli-N).
+  var BUILD = '42 (same as Android 134)';
 
   // ---------------------------------------------------------------- settings
   var DEFAULTS = {
@@ -18,8 +21,15 @@
     checkout: '11:00',
     lat: '15.55',
     lon: '73.75',
-    breakfast: '8:30 to 10:30 AM',
-    housekeeping: 'Until 5 PM'
+    network: 'Amadi_Guest',
+    desk: '99',
+    restaurant: '77',
+    startVolume: '5',
+    quietLimit: '11',
+    quietStart: '22:00',
+    quietEnd: '07:00',
+    dinner: '22:15',
+    offMinutes: '120'
   };
   var KEY = 'amadi.settings';
   // Always read the saved copy: the TV can keep more than one copy of this page alive,
@@ -52,19 +62,44 @@
     } catch (_) {}
   }
 
-  var RESORT = 'Amadi Beach Front Resort';
-  var WALLPAPERS = [1, 2, 3, 4, 5, 6, 7].map(function (n) {
+  var PORTAL = 'https://staff.amadi.in/api/tv/promo';
+  var WALLPAPERS = [1, 2, 8, 3, 4, 5, 6, 7].map(function (n) {
     return 'amadi/wallpapers/Wall_' + n;
   });
   var WALL_INTERVAL = 60000;
   // Dock: these apps only, in this order. Matched by the app's name on the TV, then by
   // its usual webOS app ID.
   var DOCK = [
-    { label: 'Netflix', icon: 'amadi/icons/netflix.png', names: ['netflix'], ids: ['netflix'] },
-    { label: 'YouTube', icon: 'amadi/icons/youtube.png', names: ['youtube'], ids: ['youtube.leanback.v4'] },
-    { label: 'Prime Video', icon: 'amadi/icons/primevideo.png', names: ['prime video', 'amazon prime'], ids: ['amazon'] },
-    { label: 'Apple TV', icon: 'amadi/icons/appletv.png', names: ['apple tv'], ids: ['com.apple.appletv'] },
-    { label: 'LG Channels', icon: 'amadi/icons/lgchannels.png', names: ['lg channels'], ids: ['com.webos.app.lgchannels'] }
+    {
+      label: 'Netflix',
+      icon: 'amadi/icons/netflix.png',
+      names: ['netflix'],
+      ids: ['netflix']
+    },
+    {
+      label: 'YouTube',
+      icon: 'amadi/icons/youtube.png',
+      names: ['youtube'],
+      ids: ['youtube.leanback.v4']
+    },
+    {
+      label: 'Prime Video',
+      icon: 'amadi/icons/primevideo.png',
+      names: ['prime video', 'amazon prime'],
+      ids: ['amazon']
+    },
+    {
+      label: 'Apple TV',
+      icon: 'amadi/icons/appletv.png',
+      names: ['apple tv'],
+      ids: ['com.apple.appletv']
+    },
+    {
+      label: 'LG Channels',
+      icon: 'amadi/icons/lgchannels.png',
+      names: ['lg channels'],
+      ids: ['com.webos.app.lgchannels']
+    }
   ];
   var KEY_OK = 13,
     KEY_BACK = 461,
@@ -181,14 +216,20 @@
     });
     var roomCols = [];
     header.forEach(function (h, i) {
-      if (h === 'room' || h === 'room number' || h === 'room no') roomCols.push(i);
+      if (h === 'room' || h === 'room number' || h === 'room no')
+        roomCols.push(i);
     });
     if (!roomCols.length) roomCols.push(0);
     var cIn = -1,
       cOut = -1;
     header.forEach(function (h, i) {
-      if (cIn < 0 && (h.indexOf('check-in') >= 0 || h.indexOf('checkin') >= 0)) cIn = i;
-      if (cOut < 0 && (h.indexOf('check-out') >= 0 || h.indexOf('checkout') >= 0)) cOut = i;
+      if (cIn < 0 && (h.indexOf('check-in') >= 0 || h.indexOf('checkin') >= 0))
+        cIn = i;
+      if (
+        cOut < 0 &&
+        (h.indexOf('check-out') >= 0 || h.indexOf('checkout') >= 0)
+      )
+        cOut = i;
     });
     var parts = String(checkout || '11:00').split(':');
     var outH = parseInt(parts[0], 10) || 11,
@@ -209,7 +250,13 @@
           var dIn = parseDate(at(cIn)),
             dOut = parseDate(at(cOut));
           if (!dIn || !dOut) continue;
-          var end = new Date(dOut.getFullYear(), dOut.getMonth(), dOut.getDate(), outH, outM);
+          var end = new Date(
+            dOut.getFullYear(),
+            dOut.getMonth(),
+            dOut.getDate(),
+            outH,
+            outM
+          );
           if (now < dIn || now >= end) continue;
         }
         return titleCase(name);
@@ -218,165 +265,235 @@
     return '';
   }
 
+  // The guest's own Wi-Fi password. OmadaPpskSync.gs creates these passwords from the same
+  // First Name cell: this must follow its ppskKeyFor_() exactly. Letters only, lowercase,
+  // plus 1234 ("C K Suman": cksuman1234), and more digits up to 8 characters ("Raj":
+  // raj12345). Empty when there is no name (or no Latin letter in it).
+  function wifiPassword(name) {
+    var plain = String(name || '');
+    if (plain.normalize) plain = plain.normalize('NFD');
+    var base = plain.replace(/[^A-Za-z]/g, '').toLowerCase();
+    if (!base) return '';
+    var key = base + '1234';
+    for (var d = 5; key.length < 8; d++) key += d % 10;
+    return key.slice(0, 63);
+  }
+  // "22:15" to minutes after midnight; -1 when it isn't a time.
+  function minutes(text) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(text || '').trim());
+    return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : -1;
+  }
+  // "6:12 PM"
+  function clockText(min) {
+    return (
+      (Math.floor(min / 60) % 12 || 12) +
+      ':' +
+      two(min % 60) +
+      (min < 720 ? ' AM' : ' PM')
+    );
+  }
+  function two(n) {
+    return (n < 10 ? '0' : '') + n;
+  }
+  function number(name) {
+    var v = parseInt(get(name), 10);
+    return isNaN(v) ? -1 : v;
+  }
+  // The TV's clock starts years back until it is online.
+  function clockSet(now) {
+    return now >= 1767225600000;
+  }
+  // Sunset (NOAA's formula) in minutes after midnight on the TV's clock, or -1.
+  function sunset(d) {
+    var lat = parseFloat(get('lat')),
+      lon = parseFloat(get('lon')),
+      r = Math.PI / 180;
+    if (isNaN(lat)) lat = 15.55;
+    if (isNaN(lon)) lon = 73.75;
+    var n = Math.round(
+        (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) -
+          Date.UTC(d.getFullYear(), 0, 1)) /
+          86400000
+      ),
+      g = ((2 * Math.PI) / 365) * (n + 0.5);
+    var eq =
+      229.18 *
+      (0.000075 +
+        0.001868 * Math.cos(g) -
+        0.032077 * Math.sin(g) -
+        0.014615 * Math.cos(2 * g) -
+        0.040849 * Math.sin(2 * g));
+    var de =
+      0.006918 -
+      0.399912 * Math.cos(g) +
+      0.070257 * Math.sin(g) -
+      0.006758 * Math.cos(2 * g) +
+      0.000907 * Math.sin(2 * g) -
+      0.002697 * Math.cos(3 * g) +
+      0.00148 * Math.sin(3 * g);
+    var x =
+      Math.cos(90.833 * r) / (Math.cos(lat * r) * Math.cos(de)) -
+      Math.tan(lat * r) * Math.tan(de);
+    if (x < -1 || x > 1) return -1;
+    var utc = 720 - 4 * (lon - Math.acos(x) / r) - eq;
+    return (((Math.round(utc) - d.getTimezoneOffset()) % 1440) + 1440) % 1440;
+  }
+
+  // ---------------------------------------------------------------- the service
+  // One subscription stays open as long as this page lives (see renewal-service/amadi.js).
+  var SERVICE = 'luna://com.gathin.tvhome.renewal/';
+  var hello = null, // what the service told about this TV: boot, macs, addresses
+    helloWaiters = [],
+    remoteState = 'off',
+    tvVolume = null,
+    media = { base: '', ready: [] },
+    lastConfig = '',
+    runBridge = null;
+  function whenHello(timeout, then) {
+    if (hello) return then();
+    var done = false;
+    function once() {
+      if (done) return;
+      done = true;
+      then();
+    }
+    helloWaiters.push(once);
+    setTimeout(once, timeout);
+  }
+  function configNow() {
+    var d = new Date(),
+      limit = number('quietLimit'),
+      notices = [];
+    if (clockSet(+d))
+      timed(d).forEach(function (n) {
+        notices.push({ id: n.id, at: n.at, text: plainText(n.kind) });
+      });
+    return {
+      visible: front,
+      zone: d.getTimezoneOffset(),
+      quietLimit: limit < 0 ? null : limit,
+      quietStart: minutes(get('quietStart')),
+      quietEnd: minutes(get('quietEnd')),
+      quietText: plainText('quiet'),
+      notices: notices
+    };
+  }
+  function pushConfig() {
+    if (!runBridge) return;
+    var c = configNow(),
+      text = JSON.stringify(c);
+    if (text === lastConfig) return;
+    lastConfig = text;
+    luna(SERVICE + 'amadiConfig', { config: c });
+  }
+  function startService() {
+    if (!root.PalmServiceBridge) return;
+    var c = configNow();
+    lastConfig = JSON.stringify(c);
+    if (runBridge)
+      try {
+        runBridge.cancel();
+      } catch (_) {}
+    runBridge = luna(
+      SERVICE + 'amadiRun',
+      {
+        subscribe: true,
+        config: c,
+        key: load('amadi.remote', ''),
+        known: load('amadi.promos', null)
+      },
+      function (r) {
+        if (!r || r.returnValue !== true) {
+          // Not there yet, or it stopped: ask again in a while.
+          if (runBridge) setTimeout(startService, 30000);
+          runBridge = null;
+          return;
+        }
+        if (r.event === 'hello') {
+          hello = r;
+          media = r.media || media;
+          remoteState = r.remote || remoteState;
+          if (typeof r.volume === 'number') tvVolume = r.volume;
+          helloWaiters.splice(0).forEach(function (f) {
+            f();
+          });
+          syncRoom();
+          updatePromos();
+        } else if (r.event === 'remote') {
+          remoteState = r.state;
+          if (r.state === 'refused') save('amadi.remote', '');
+        } else if (r.event === 'volume') {
+          // Volume buttons go to the TV, not to us: they count as use too.
+          if (tvVolume !== null && tvVolume !== r.volume) touch();
+          tvVolume = r.volume;
+        } else if (r.event === 'quiet') showCard('quiet');
+        else if (r.event === 'told') told[r.id] = true;
+        else if (r.event === 'media') {
+          media = r.media || media;
+          updatePromos();
+        }
+        if (mode === 'settings' && editing === null) renderSettings();
+      }
+    );
+  }
+  function powerOnVolume() {
+    var v = number('startVolume');
+    if (v >= 0) luna(SERVICE + 'amadiVolume', { volume: v });
+  }
+
   // ---------------------------------------------------------------- build the screen
-  var cardEl, amadi, kbEl, photoA, photoB, front, roomEl, roomText, greetEl, dearLine, greetLine, welcomeEl;
-  var timeEl, ampmEl, dateEl, sepEl, weatherEl, wifiEl, labelEl, labelWrap, glowWrap;
-  var tickerText, tickerIcon, tickerMsg, tickerDots, dockEl, settingsEl, pressEl, noticeEl, noticeTitle, noticeTimer = null;
+  var amadi,
+    photosEl,
+    veilEl,
+    veil,
+    sceneEl,
+    scene,
+    introEl,
+    promoEl,
+    shuttersEl,
+    dotsEl;
+  var settingsEl, noticeEl, noticeTitle, offEl, cardEl, sayEl;
   var tiles = [],
     focused = 0,
-    mode = 'welcome', // welcome | home | settings | notice | off
-    wallIndex = 0,
+    mode = 'start', // start (palm) | welcome | home | settings | notice | off
+    front = false, // our screen is what the guest sees
     guest = load('amadi.guest', { room: '', name: '' }),
-    ticker = load('amadi.ticker', []),
-    tickerIndex = 0,
-    codeBuffer = '',
-    codeTimer = null;
+    temperature = null,
+    network = { wired: false, online: true, name: '' };
 
-  function photoSlot() {
-    var slot = el('div', 'amadi-photo');
-    slot.appendChild(el('img', 'amadi-sharp'));
-    slot.appendChild(el('img', 'amadi-blur'));
-    return slot;
+  function layer(tag, cls, w, h) {
+    var e = el(tag, cls);
+    if (w) {
+      e.width = w;
+      e.height = h;
+    }
+    amadi.appendChild(e);
+    return e;
   }
-  function setPhoto(slot, index) {
-    var base = WALLPAPERS[index % WALLPAPERS.length];
-    slot.children[0].src = base + '.jpg';
-    slot.children[1].src = base + '_blur.jpg';
-  }
-
-  var SVG = 'http://www.w3.org/2000/svg';
-  function svgIcon(cls, size, paths) {
-    var svg = doc.createElementNS(SVG, 'svg');
-    svg.setAttribute('class', cls);
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('width', size);
-    svg.setAttribute('height', size);
-    paths.forEach(function (d) {
-      var p = doc.createElementNS(SVG, 'path');
-      p.setAttribute('d', d);
-      svg.appendChild(p);
-    });
-    return svg;
-  }
-
   function build() {
     amadi = el('div');
     amadi.id = 'amadi';
-    // Photos sit in a slowly drifting layer (Ken Burns); each slot holds sharp + pre-blurred.
-    kbEl = el('div', 'amadi-kb');
-    photoA = photoSlot();
-    photoB = photoSlot();
-    photoB.style.opacity = '0';
-    kbEl.appendChild(photoA);
-    kbEl.appendChild(photoB);
-    amadi.appendChild(kbEl);
-    front = photoA;
-    setPhoto(photoA, wallIndex);
-    amadi.appendChild(el('div', 'amadi-tint'));
-    amadi.appendChild(el('div', 'amadi-scrim-top'));
-    amadi.appendChild(el('div', 'amadi-scrim-bottom'));
-
-    // Clock: each character in its own span (they drop in one by one); blinking colon.
-    var clock = el('div', 'amadi-clock');
-    var timeRow = el('div', 'amadi-time-row');
-    timeEl = el('span', 'amadi-time');
-    ampmEl = el('span', 'amadi-ampm');
-    timeRow.appendChild(timeEl);
-    timeRow.appendChild(ampmEl);
-    clock.appendChild(timeRow);
-    var dateRow = el('div', 'amadi-dateline');
-    dateEl = el('span', 'amadi-date');
-    sepEl = el('span', 'amadi-sep', '\u00a0\u00a0\u00b7\u00a0\u00a0');
-    weatherEl = el('span', 'amadi-weather');
-    dateRow.appendChild(dateEl);
-    dateRow.appendChild(sepEl);
-    dateRow.appendChild(weatherEl);
-    clock.appendChild(dateRow);
-    amadi.appendChild(clock);
-
-    wifiEl = svgIcon('amadi-wifi', 36, [TIP_ICONS.wifi]);
-    amadi.appendChild(wifiEl);
-
-    // Room line, greeting and the welcome line. The greeting and welcome line are placed
-    // at their home spot (left); on the welcome amadi.js moves and enlarges them to the
-    // centre with a transform. Inside the greeting, "Dear <name>," and the time-of-day
-    // greeting share one masked line; their letters rise out and in one by one.
-    roomEl = el('div', 'amadi-room');
-    roomText = el('span', 'amadi-room-text');
-    roomEl.appendChild(roomText);
-    roomEl.appendChild(el('span', 'amadi-rule'));
-    amadi.appendChild(roomEl);
-    greetEl = el('div', 'amadi-greet');
-    var mask = el('div', 'amadi-mask');
-    var stack = el('div', 'amadi-stack');
-    dearLine = el('span', 'amadi-dearline');
-    greetLine = el('span', 'amadi-greetline');
-    stack.appendChild(dearLine);
-    stack.appendChild(greetLine);
-    mask.appendChild(stack);
-    greetEl.appendChild(mask);
-    amadi.appendChild(greetEl);
-    welcomeEl = el('div', 'amadi-welcome');
-    amadi.appendChild(welcomeEl);
-
-    var tick = el('div', 'amadi-ticker');
-    tickerText = el('div', 'amadi-ticker-text');
-    tickerIcon = el('span', 'amadi-ticker-icon');
-    tickerMsg = el('span', 'amadi-ticker-msg');
-    tickerDots = el('span', 'amadi-ticker-dots');
-    tickerText.appendChild(tickerIcon);
-    tickerText.appendChild(tickerMsg);
-    tickerText.appendChild(tickerDots);
-    tick.appendChild(tickerText);
-    amadi.appendChild(tick);
-
-    // App row: the selected app grows, gets a white outline, a soft glow behind it, a shine
-    // and its name underneath; the others show a faint reflection.
-    dockEl = el('div', 'amadi-dock');
-    glowWrap = el('div', 'amadi-glow-wrap');
-    glowWrap.appendChild(el('div', 'amadi-glow'));
-    dockEl.appendChild(glowWrap);
-    DOCK.forEach(function (slot, i) {
-      var wrap = el('div', 'amadi-tw amadi-t' + (i + 1));
-      wrap.style.left = i * TILE_STEP + 'px';
-      var t = el('div', 'amadi-tile amadi-missing');
-      var face = el('div', 'amadi-face');
-      tileFace(face, slot);
-      var shine = el('div', 'amadi-shine');
-      // One glint sweeps across the whole row once, reaching each tile in turn.
-      shine.style.webkitAnimationDelay = shine.style.animationDelay = (2.1 + i * 0.0855).toFixed(3) + 's';
-      face.appendChild(shine);
-      t.appendChild(face);
-      var rf = el('div', 'amadi-rf');
-      var ri = el('img');
-      ri.alt = '';
-      ri.src = slot.icon;
-      rf.appendChild(ri);
-      t.appendChild(rf);
-      wrap.appendChild(t);
-      dockEl.appendChild(wrap);
-      tiles.push({ slot: slot, el: t, app: null });
+    photosEl = layer('div', 'amadi-photos');
+    veilEl = layer('canvas', 'amadi-veil', 480, 270);
+    veil = veilEl.getContext('2d');
+    sceneEl = layer('canvas', 'amadi-scene', 1920, 1080);
+    scene = new S.Scene(sceneEl);
+    promoEl = layer('div', 'amadi-promo');
+    promoEl.hidden = true;
+    shuttersEl = layer(
+      'canvas',
+      'amadi-shutters',
+      540 + 2 * S.MARGIN,
+      960 + 2 * S.MARGIN
+    );
+    shuttersEl.hidden = true;
+    dotsEl = layer('div', 'amadi-dots');
+    cardEl = layer('div', 'amadi-card');
+    sayEl = layer('div', 'amadi-say');
+    DOCK.forEach(function (slot) {
+      tiles.push({ slot: slot, app: null });
     });
-    labelWrap = el('div', 'amadi-label-wrap');
-    labelEl = el('div', 'amadi-label');
-    labelWrap.appendChild(labelEl);
-    dockEl.appendChild(labelWrap);
-    amadi.appendChild(dockEl);
-
-    pressEl = el('div', 'amadi-press', 'Press any button to continue');
-    amadi.appendChild(pressEl);
-
-    // Evening reminder card (top right), slides in from the right edge.
-    cardEl = el('div', 'amadi-card');
-    var cardIcon = el('span', 'amadi-card-icon');
-    cardIcon.innerHTML = CARD_ICON;
-    var cardText = el('div', 'amadi-card-text');
-    cardText.appendChild(el('div', 'amadi-card-title', KITCHEN.title));
-    cardText.appendChild(el('div', 'amadi-card-sub', KITCHEN.sub));
-    cardEl.appendChild(cardIcon);
-    cardEl.appendChild(cardText);
-    amadi.appendChild(cardEl);
-    noticeEl = el('div', 'amadi-notice');
+    noticeEl = layer('div', 'amadi-notice');
     noticeEl.hidden = true;
     var svgNs = 'http://www.w3.org/2000/svg';
     var ring = doc.createElementNS(svgNs, 'svg');
@@ -393,23 +510,27 @@
     noticeEl.appendChild(ring);
     noticeTitle = el('div', 'amadi-notice-title');
     noticeEl.appendChild(noticeTitle);
-    noticeEl.appendChild(el('div', 'amadi-notice-text',
-      'Watch your favourite content by signing in to your account. Please remember to sign out before you check out.'));
-    amadi.appendChild(noticeEl);
-
-    settingsEl = el('div', 'amadi-settings');
+    noticeEl.appendChild(
+      el(
+        'div',
+        'amadi-notice-text',
+        'Watch your favourite content by signing in to your account. Please remember to sign out before you check out.'
+      )
+    );
+    settingsEl = layer('div', 'amadi-settings');
     settingsEl.hidden = true;
-    amadi.appendChild(settingsEl);
+    offEl = layer('div', 'amadi-off');
+    offEl.hidden = true;
+    introEl = layer('canvas', 'amadi-intro', 1920, 1080);
 
     doc.body.appendChild(amadi);
     scale();
     root.addEventListener('resize', scale);
-    doc.addEventListener('visibilitychange', scale);
-    // The TV can size the Home window after this page starts, without a resize event.
-    // Recheck the window size every second (does nothing when it has not changed).
-    root.setInterval(scale, 1000);
   }
-  var scaledW = 0, scaledH = 0;
+  var scaledW = 0,
+    scaledH = 0;
+  // The TV can size the Home window after this page starts, without a resize event: this is
+  // checked again every second (does nothing when it has not changed).
   function scale() {
     var de = doc.documentElement || {};
     var w = Math.max(root.innerWidth || 0, de.clientWidth || 0);
@@ -419,281 +540,1132 @@
     scaledW = w;
     scaledH = h;
     // Fill the whole window: separate X and Y factors so no edge is left uncovered.
-    var t = 'scale(' + (w / 1920) + ',' + (h / 1080) + ')';
-    amadi.style.transform = t;
-    amadi.style.webkitTransform = t;
+    amadi.style.webkitTransform = amadi.style.transform =
+      w === 1920 && h === 1080
+        ? 'none'
+        : 'scale(' + w / 1920 + ',' + h / 1080 + ')';
   }
 
-  // ---------------------------------------------------------------- greeting
-  var GREET_SIZE = 84, GREET_MAX_W = 1700;
-  function partOfDay(d) {
-    var h = d.getHours();
-    return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  // ---------------------------------------------------------------- animation clock
+  function now() {
+    return root.performance ? root.performance.now() : Date.now();
   }
-  function firstName() {
-    var room = get('room');
-    var name = guest && guest.room === room ? guest.name : '';
-    return String(name || '').split(/\s+/)[0] || '';
+  var introAt = null, // when the palm started to move
+    revealAt = null, // when the welcome was dismissed, while the breeze runs
+    selectAt = null,
+    glideAt = null,
+    moveAt = null, // the promo's shutters
+    fadeAt = null, // the welcome's photo change
+    card = null, // { at, card }
+    dirty = true,
+    looping = false;
+  function reveal() {
+    if (revealAt === null)
+      return mode === 'welcome' || mode === 'start' ? 0 : 1000;
+    return (now() - revealAt) / 1000;
   }
-  // One span per letter with its own delay, so the letters rise one after another.
-  function letters(box, text, cls, start, step, italicFrom) {
-    box.innerHTML = '';
-    for (var i = 0; i < text.length; i++) {
-      var c = text.charAt(i);
-      var sp = el('span', cls, c === ' ' ? '\u00a0' : c);
-      sp.style.transitionDelay = (start + i * step).toFixed(2) + 's';
-      if (italicFrom >= 0 && i >= italicFrom) sp.className += ' amadi-it';
-      box.appendChild(sp);
-    }
+  function moving() {
+    return introAt !== null || revealAt !== null || glideAt !== null;
   }
-  var greetKey = '';
-  function renderGreeting() {
-    var room = get('room');
-    var first = firstName();
-    var part = partOfDay(new Date());
-    var key = room + '|' + first + '|' + part;
-    if (key !== greetKey) {
-      greetKey = key;
-      roomText.textContent = room ? 'ROOM ' + room : '';
-      roomEl.style.display = room ? '' : 'none';
-      letters(dearLine, first ? 'Dear ' + first + ',' : '', 'amadi-ca', 0.35, 0.03, -1);
-      var g = first ? part + ', ' + first : part;
-      letters(greetLine, g, 'amadi-cb', 0.6, 0.04, first ? part.length + 2 : -1);
-      welcomeEl.textContent = 'Welcome to ' + RESORT;
-      fitGreeting();
-    }
-    placeGreeting();
+  function wake() {
+    if (looping) return;
+    looping = true;
+    root.requestAnimationFrame(frame);
   }
-  // Long names: the greeting gets smaller until it fits the screen.
-  function fitGreeting() {
-    greetEl.style.fontSize = GREET_SIZE + 'px';
-    var w = greetLine.offsetWidth;
-    if (w > GREET_MAX_W) greetEl.style.fontSize = Math.floor((GREET_SIZE * GREET_MAX_W) / w) + 'px';
+  function redraw() {
+    dirty = true;
+    wake();
   }
-  // Welcome: the greeting and welcome line moved and enlarged to the centre of the screen.
-  // Home: no transform (their home spot, on the left).
-  function placeGreeting() {
-    var t1 = 'none', t2 = 'none';
-    if (mode === 'welcome') {
-      var w1 = dearLine.offsetWidth;
-      var w3 = welcomeEl.offsetWidth;
-      var s2 = 1.6;
-      if (w1) {
-        var s1 = Math.min(1.3, 1720 / w1);
-        t1 = 'translate(' + Math.round((1920 - w1 * s1) / 2 - 112) + 'px,-90px) scale(' + s1.toFixed(3) + ')';
-        t2 = 'translate(' + Math.round((1920 - w3 * s2) / 2 - 112) + 'px,-46px) scale(' + s2 + ')';
-      } else {
-        // Nobody in the room: just the welcome line, in the middle.
-        t2 = 'translate(' + Math.round((1920 - w3 * s2) / 2 - 112) + 'px,-110px) scale(' + s2 + ')';
+  function frame() {
+    var t = now(),
+      busy = false,
+      ended = [];
+    var intro = introAt === null ? null : (t - introAt) / 1000,
+      s = reveal();
+    if (introAt !== null) {
+      dirty = true;
+      if (intro >= S.INTRO.length) ended.push(endIntro);
+      else {
+        busy = true;
+        drawIntro(intro);
       }
     }
-    greetEl.style.webkitTransform = greetEl.style.transform = t1;
-    welcomeEl.style.webkitTransform = welcomeEl.style.transform = t2;
+    if (revealAt !== null) {
+      dirty = true;
+      drawPhoto(s, 1);
+      if (s >= scene.length()) {
+        revealAt = null;
+        ended.push(settled);
+      } else busy = true;
+    }
+    if (selectAt !== null) {
+      dirty = true;
+      if (t - selectAt >= 260) selectAt = null;
+      else busy = true;
+    }
+    if (glideAt !== null) {
+      dirty = true;
+      scene.glide.t = (t - glideAt) / 1000;
+      if (scene.glide.t >= S.GLIDE) {
+        glideAt = null;
+        scene.glide = null;
+        ended.push(settled);
+      } else busy = true;
+    }
+    if (fadeAt !== null) {
+      busy = true;
+      drawPhoto(0, 1);
+    }
+    if (dirty) {
+      dirty = false;
+      var early = mode === 'start' && introAt === null;
+      scene.draw(
+        s,
+        weights(),
+        early
+          ? function () {
+              return 0;
+            }
+          : intro === null
+            ? null
+            : function (turn) {
+                return S.INTRO.text(intro, turn);
+              },
+        early ? 0 : intro === null ? 1 : S.INTRO.late(intro)
+      );
+    }
+    if (moveAt !== null && drawMove((t - moveAt) / 1000)) busy = true;
+    if (card && drawCard((t - card.at) / 1000)) busy = true;
+    ended.forEach(function (f) {
+      f();
+    });
+    looping = false;
+    if (busy || dirty || moveAt !== null) wake();
+  }
+  // Something finished moving: words that changed meanwhile are drawn now.
+  function settled() {
+    dirty = true;
+    updateWords();
+    updatePromos();
   }
 
-  // ---------------------------------------------------------------- clock, weather, photos, ticker
-  var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
-    'September', 'October', 'November', 'December'];
-  function two(n) {
-    return (n < 10 ? '0' : '') + n;
-  }
-  // ---------------------------------------------------------------- kitchen reminder
-  // Every day at 10:15 PM: on the home screen, a card slides in for a minute; over an app,
-  // the TV's own pop-up (the launcher can't draw over other apps on webOS).
-  var KITCHEN = {
-    at: 22 * 60 + 15,
-    title: 'Kitchen closes in 15 minutes',
-    sub: 'Last orders 10:30 PM  \u00b7  Dial 77 for dinner'
-  };
-  var CARD_ICON =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="#f3d9a4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
-    '<path d="M7 3v8"/><path d="M5 3v4a2 2 0 0 0 4 0V3"/><path d="M7 11v10"/><path d="M17 21V3c-2 1-3 3.5-3 7 0 1.5 1 2 3 2"/></svg>';
-  var kitchenDay = '', cardTimer = null;
-  function checkKitchen(d) {
-    var mins = d.getHours() * 60 + d.getMinutes();
-    var day = d.toDateString();
-    // Shown once a day, during the five minutes after 10:15 (a TV switched on at 10:17 still sees it).
-    if (mins < KITCHEN.at || mins >= KITCHEN.at + 5 || kitchenDay === day || mode === 'off') return;
-    kitchenDay = day;
-    if (doc.hidden) {
-      luna('luna://com.webos.notification/createToast', { message: KITCHEN.title + '. ' + KITCHEN.sub.replace(/\s+\u00b7\s+/, '. ') + '.' });
-      return;
+  // ---------------------------------------------------------------- photos
+  // The sharp photo is a picture of its own; on the welcome a small blurred copy lies over
+  // it, and the breeze wipes that away from the left with a wide soft edge.
+  var wallIndex = 0,
+    sharpEl = null,
+    blurImg = null,
+    blurBefore = null;
+  function loadImage(src, done) {
+    var img = new root.Image(),
+      over = false;
+    function end(ok) {
+      if (over) return;
+      over = true;
+      img.onload = img.onerror = null;
+      done(ok ? img : null);
     }
-    cardEl.classList.add('amadi-card-on');
-    clearTimeout(cardTimer);
-    cardTimer = setTimeout(function () { cardEl.classList.remove('amadi-card-on'); }, 60000);
+    img.onload = function () {
+      end(true);
+    };
+    img.onerror = function () {
+      end(false);
+    };
+    img.src = src;
+    // A photo that is already in memory can finish without a load event on old engines.
+    if (img.complete && img.naturalWidth) end(true);
+    return img;
   }
-
-  var lastTime = '';
-  function tickClock() {
-    var d = new Date();
-    var t = (d.getHours() % 12 || 12) + ':' + two(d.getMinutes());
-    if (t !== lastTime) {
-      lastTime = t;
-      timeEl.innerHTML = '';
-      for (var i = 0; i < t.length; i++) {
-        var c = t.charAt(i);
-        var outer = el('span', 'amadi-dg');
-        outer.style.transitionDelay = (0.6 + i * 0.08).toFixed(2) + 's';
-        outer.appendChild(el('span', c === ':' ? 'amadi-colon' : '', c));
-        timeEl.appendChild(outer);
-      }
-    }
-    ampmEl.textContent = d.getHours() < 12 ? 'AM' : 'PM';
-    dateEl.textContent = DAYS[d.getDay()] + ', ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
-    if (greetEl && partOfDay(d) !== greetKey.split('|')[2]) renderGreeting();
-    checkKitchen(d);
-  }
-  function describe(c) {
-    if (c === 0) return 'Clear';
-    if (c <= 2) return 'Partly cloudy';
-    if (c === 3) return 'Cloudy';
-    if (c === 45 || c === 48) return 'Fog';
-    if (c >= 51 && c <= 57) return 'Drizzle';
-    if (c >= 61 && c <= 67) return 'Rain';
-    if (c >= 80 && c <= 82) return 'Showers';
-    if (c >= 95) return 'Thunderstorm';
-    return '';
-  }
-  // Browser preview (no internet access there): sample weather and guest.
-  var PREVIEW = root.AMADI_PREVIEW || null;
-  function refreshWeather() {
-    if (PREVIEW) {
-      weatherEl.textContent = PREVIEW.weather || '';
-      sepEl.style.display = weatherEl.textContent ? '' : 'none';
-      return;
-    }
-    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + encodeURIComponent(get('lat')) +
-      '&longitude=' + encodeURIComponent(get('lon')) + '&current=temperature_2m,weather_code&timezone=auto';
-    fetchText(url).then(function (t) {
-      var c = JSON.parse(t).current;
-      if (!c) return;
-      weatherEl.textContent = Math.round(c.temperature_2m) + '°C  ' + describe(c.weather_code);
-      sepEl.style.display = '';
-    }, function () {});
+  function loadWall(i, done) {
+    loadImage(WALLPAPERS[i] + '_blur.jpg', function (b) {
+      loadImage(WALLPAPERS[i] + '.jpg', function (a) {
+        if (!a || !b) return done(false);
+        a.className = 'amadi-sharp';
+        var old = sharpEl;
+        wallIndex = i;
+        blurBefore = blurImg;
+        blurImg = b;
+        sharpEl = a;
+        if (old && mode !== 'welcome' && mode !== 'start') {
+          // The new photo fades in over the old one.
+          a.style.opacity = '0';
+          photosEl.appendChild(a);
+          void a.offsetWidth;
+          a.style.opacity = '1';
+          setTimeout(function () {
+            if (old.parentNode) old.parentNode.removeChild(old);
+          }, 2200);
+          blurBefore = null;
+        } else {
+          photosEl.appendChild(a);
+          if (old) {
+            photosEl.removeChild(old);
+            fadeAt = now();
+          } else blurBefore = null;
+        }
+        drawPhoto(reveal(), 1);
+        wake();
+        done(true);
+      });
+    });
   }
   function nextPhoto() {
-    if (doc.hidden || mode === 'off') return;
-    wallIndex = (wallIndex + 1) % WALLPAPERS.length;
-    var back = front === photoA ? photoB : photoA;
-    var img = back.children[0];
-    var done = false;
-    var fallback = null;
-    var show = function () {
-      if (done) return;
-      done = true;
-      clearTimeout(fallback);
-      img.onload = img.onerror = null;
-      back.style.opacity = '1';
-      front.style.opacity = '0';
-      // Keep the new photo on top while the old one fades out.
-      kbEl.insertBefore(front, back);
-      front = back;
+    if (!front || moving() || mode === 'off' || mode === 'start') return;
+    loadWall((wallIndex + 1) % WALLPAPERS.length, function () {});
+  }
+  function smoothstep(p) {
+    return p * p * (3 - 2 * p);
+  }
+  function drawPhoto(s, zoom) {
+    var wind = S.part(s, 0.05, 1.3),
+      gone = 1 - S.part(s, 0.05, 1.7),
+      left = gone * gone * gone;
+    if (sharpEl) {
+      var z = 1 + 0.1 * left,
+        tf =
+          left > 0 && s > 0
+            ? 'translate3d(' +
+              (left * 0.05 * z * 1920).toFixed(2) +
+              'px,0,0) scale(' +
+              z.toFixed(5) +
+              ')'
+            : 'none';
+      sharpEl.style.webkitTransform = sharpEl.style.transform = tf;
+    }
+    if (wind >= 1) {
+      if (!veilEl.hidden) veilEl.hidden = true;
+      fadeAt = null;
+      return;
+    }
+    if (veilEl.hidden) veilEl.hidden = false;
+    var fade = 1;
+    if (fadeAt !== null) {
+      fade = S.part(now() - fadeAt, 0, 2000);
+      if (fade >= 1 || s > 0) {
+        fade = 1;
+        fadeAt = null;
+        blurBefore = null;
+      }
+    }
+    function put(img, move, z, alpha) {
+      if (!img || alpha <= 0) return;
+      veil.globalAlpha = alpha;
+      veil.drawImage(
+        img,
+        480 * (0.5 + move * z) - 240 * z,
+        135 - 135 * z,
+        480 * z,
+        270 * z
+      );
+      veil.globalAlpha = 1;
+    }
+    veil.globalCompositeOperation = 'source-over';
+    veil.fillStyle = '#07121C';
+    veil.fillRect(0, 0, 480, 270);
+    if (s < 0.3) {
+      if (blurBefore) put(blurBefore, 0, zoom, 1);
+      put(blurImg, 0, zoom, smoothstep(fade));
+    }
+    if (s > 0) put(blurImg, left * 0.05 - 0.05, 1.12, S.part(s, 0, 0.3));
+    var edge = wind * 2.1 - 0.35;
+    if (s <= 0 || edge <= 0 || !sharpEl) return;
+    // Slanted: further down the wind is a little behind.
+    var m = (0.12 * 480) / 270,
+      from = (edge - 0.6) * 480,
+      far = (0.6 * 480) / (1 + m * m),
+      ink = veil.createLinearGradient(from, 0, from + far, far * m);
+    for (var i = 0; i <= 12; i++)
+      ink.addColorStop(
+        i / 12,
+        'rgba(0,0,0,' + (1 - smoothstep(i / 12)).toFixed(4) + ')'
+      );
+    veil.globalCompositeOperation = 'destination-out';
+    veil.fillStyle = ink;
+    veil.fillRect(0, 0, 480, 270);
+  }
+
+  // ---------------------------------------------------------------- words
+  var words = { greeting: '', clock: '', info: '' };
+  var DAYS = [
+    'Sunday',
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday'
+  ];
+  var MONTHS = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December'
+  ];
+  function guestName() {
+    var room = get('room');
+    return guest && guest.room === room && room
+      ? String(guest.name || '').trim()
+      : '';
+  }
+  function wordsNow() {
+    var d = new Date(),
+      h = d.getHours(),
+      room = String(get('room') || '').trim(),
+      name = guestName();
+    return {
+      // Morning 5 AM to noon, afternoon to 5 PM, evening the rest (also after midnight).
+      greeting: {
+        name: name,
+        part:
+          h >= 5 && h < 12
+            ? 'morning'
+            : h >= 12 && h < 17
+              ? 'afternoon'
+              : 'evening'
+      },
+      clock: {
+        time: (h % 12 || 12) + ':' + two(d.getMinutes()),
+        half: h < 12 ? 'AM' : 'PM',
+        date:
+          (room ? 'Room ' + room + '  \u00b7  ' : '') +
+          DAYS[d.getDay()] +
+          ', ' +
+          d.getDate() +
+          ' ' +
+          MONTHS[d.getMonth()] +
+          (temperature === null ? '' : '  \u00b7  ' + temperature + '\u00b0C')
+      },
+      info: {
+        network: get('network'),
+        password: wifiPassword(name) || 'your first name + 1234',
+        desk: get('desk'),
+        restaurant: get('restaurant')
+      }
     };
-    // Handlers go on before the new src. On the TV's old engine a photo that is already
-    // cached (every photo after the first round) can finish loading without a load event
-    // reaching a handler added afterwards, which stopped the rotation after one round.
-    img.onload = show;
-    img.onerror = function () {
-      // A photo that will not load is skipped; the current one stays until the next turn.
-      done = true;
-      clearTimeout(fallback);
-      img.onload = img.onerror = null;
-    };
-    setPhoto(back, wallIndex);
-    if (img.complete) show();
-    else fallback = setTimeout(show, 5000);
   }
-  function defaultTicker() {
-    return [
-      'Breakfast is served ' + get('breakfast'),
-      'Housekeeping is available ' + String(get('housekeeping')).toLowerCase(),
-      'Checkout is at 11 AM',
-      'Dial 99 for the front desk and 77 for the restaurant'
-    ];
+  // Redraws the word pictures when what they say has changed; never during an animation, it
+  // would stutter. With a new place, everything glides there.
+  function updateWords(place) {
+    if (!prepared || (moving() && !place)) return;
+    var next = wordsNow(),
+      from = scene.place,
+      to = place || from,
+      all = to !== from;
+    ['greeting', 'clock', 'info'].forEach(function (part) {
+      var text = JSON.stringify(next[part]);
+      if (!all && text === words[part] && scene[part]) return;
+      words[part] = text;
+      scene[part] =
+        part === 'greeting'
+          ? new S.Greeting(next[part], to, from)
+          : part === 'clock'
+            ? new S.Clock(next[part], to)
+            : new S.Info(next[part], to, from);
+      dirty = true;
+    });
+    if (all || !scene.dock) {
+      scene.dock = new S.Dock(art, to);
+      dirty = true;
+    }
+    if (all) {
+      scene.place = to;
+      if (front) {
+        scene.glide = { from: from, to: to, t: 0 };
+        glideAt = now();
+      }
+    }
+    if (dirty) wake();
   }
-  // Material icons (Apache 2.0), chosen by the tip's words, as on the Android launcher.
-  var TIP_ICONS = { "free_breakfast": "M4 19h16v2H4zM20 3H4v10c0 2.21 1.79 4 4 4h6c2.21 0 4-1.79 4-4v-3h2c1.11 0 2-.9 2-2V5c0-1.11-.89-2-2-2zm-4 10c0 1.1-.9 2-2 2H8c-1.1 0-2-.9-2-2V5h10v8zm4-5h-2V5h2v3z", "cleaning_services": "M16,11h-1V3c0-1.1-0.9-2-2-2h-2C9.9,1,9,1.9,9,3v8H8c-2.76,0-5,2.24-5,5v7h18v-7C21,13.24,18.76,11,16,11z M11,3h2v8h-2V3 z M19,21h-2v-3c0-0.55-0.45-1-1-1s-1,0.45-1,1v3h-2v-3c0-0.55-0.45-1-1-1s-1,0.45-1,1v3H9v-3c0-0.55-0.45-1-1-1s-1,0.45-1,1v3H5 v-5c0-1.65,1.35-3,3-3h8c1.65,0,3,1.35,3,3V21z", "logout": "M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z", "phone": "M6.54 5c.06.89.21 1.76.45 2.59l-1.2 1.2c-.41-1.2-.67-2.47-.76-3.79h1.51m9.86 12.02c.85.24 1.72.39 2.6.45v1.49c-1.32-.09-2.59-.35-3.8-.75l1.2-1.19M7.5 3H4c-.55 0-1 .45-1 1 0 9.39 7.61 17 17 17 .55 0 1-.45 1-1v-3.49c0-.55-.45-1-1-1-1.24 0-2.45-.2-3.57-.57-.1-.04-.21-.05-.31-.05-.26 0-.51.1-.71.29l-2.2 2.2c-2.83-1.45-5.15-3.76-6.59-6.59l2.2-2.2c.28-.28.36-.67.25-1.02C8.7 6.45 8.5 5.25 8.5 4c0-.55-.45-1-1-1z", "wifi": "M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z", "beach_access": "M21 19.57l-1.427 1.428-6.442-6.442 1.43-1.428zM13.12 3c-2.58 0-5.16.98-7.14 2.95l-.01.01c-3.95 3.95-3.95 10.36 0 14.31l14.3-14.31C18.3 3.99 15.71 3 13.12 3zM6.14 17.27C5.4 16.03 5 14.61 5 13.12c0-.93.16-1.82.46-2.67.19 1.91.89 3.79 2.07 5.44l-1.39 1.38zm2.84-2.84C7.63 12.38 7.12 9.93 7.6 7.6c.58-.12 1.16-.18 1.75-.18 1.8 0 3.55.55 5.08 1.56l-5.45 5.45zm1.47-8.97c.85-.3 1.74-.46 2.67-.46 1.49 0 2.91.4 4.15 1.14l-1.39 1.39c-1.65-1.18-3.52-1.88-5.43-2.07z", "info": "M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" };
-  function tipIcon(m) {
-    var t = m.toLowerCase();
-    var has = function (w) { return t.indexOf(w) >= 0; };
-    if (has('breakfast') || has('lunch') || has('dinner') || has('restaurant menu')) return TIP_ICONS.free_breakfast;
-    if (has('housekeeping') || has('clean')) return TIP_ICONS.cleaning_services;
-    if (has('checkout') || has('check-out') || has('check out')) return TIP_ICONS.logout;
-    if (has('dial') || has('call') || has('phone')) return TIP_ICONS.phone;
-    if (has('wifi') || has('wi-fi')) return TIP_ICONS.wifi;
-    if (has('pool') || has('beach')) return TIP_ICONS.beach_access;
-    return TIP_ICONS.info;
+  var art = [];
+  function loadArt(done) {
+    var left = DOCK.length;
+    DOCK.forEach(function (slot, i) {
+      art[i] = { label: slot.label, image: null };
+      loadImage(slot.icon, function (img) {
+        art[i].image = img;
+        if (!--left) done();
+      });
+    });
   }
-  function showTicker() {
-    var list = ticker.length ? ticker : defaultTicker();
-    tickerIndex = tickerIndex % list.length;
-    tickerText.style.opacity = '0';
-    setTimeout(function () {
-      var i = tickerIndex % list.length;
-      tickerIcon.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + tipIcon(list[i]) + '"/></svg>';
-      tickerMsg.textContent = list[i];
-      var dots = '';
-      if (list.length > 1)
-        for (var d = 0; d < list.length; d++) dots += '<i' + (d === i ? ' class="on"' : '') + '></i>';
-      tickerDots.innerHTML = dots;
-      tickerText.style.opacity = '1';
-      tickerIndex = i + 1;
-    }, 700);
+  function drawNetwork() {
+    scene.net = S.networkIcon(network.wired, network.online);
+    redraw();
   }
-  function tickerUrl() {
-    var u = get('guestUrl');
-    if (!u) return '';
-    return u.replace(/([?&])tv=1(&|$)/, '$1').replace(/[?&]$/, '') + (u.indexOf('?') >= 0 ? '&' : '?') + 'tickr=1';
+  function watchNetwork() {
+    function take(wired, online, name) {
+      if (
+        network.wired === wired &&
+        network.online === online &&
+        network.name === name
+      )
+        return;
+      var back = online && !network.online;
+      network = { wired: wired, online: online, name: name };
+      drawNetwork();
+      if (back) {
+        refreshGuest();
+        refreshWeather();
+        refreshPromos();
+        syncRoom();
+      }
+    }
+    if (root.PalmServiceBridge)
+      luna(
+        'luna://com.palm.connectionmanager/getStatus',
+        { subscribe: true },
+        function (r) {
+          if (!r || r.returnValue === false) return;
+          var wired = !!(r.wired && r.wired.state === 'connected'),
+            wifi = !!(r.wifi && r.wifi.state === 'connected');
+          take(
+            wired,
+            r.isInternetConnectionAvailable === true ||
+              (wired && r.wired.onInternet === 'yes') ||
+              (wifi && r.wifi.onInternet === 'yes'),
+            (wifi && r.wifi.ssid) || ''
+          );
+        }
+      );
+    else {
+      var net = function () {
+        take(false, root.navigator.onLine !== false, '');
+      };
+      root.addEventListener('online', net);
+      root.addEventListener('offline', net);
+      net();
+    }
+    drawNetwork();
+  }
+  function refreshWeather() {
+    fetchText(
+      'https://api.open-meteo.com/v1/forecast?latitude=' +
+        encodeURIComponent(get('lat')) +
+        '&longitude=' +
+        encodeURIComponent(get('lon')) +
+        '&current=temperature_2m,weather_code&timezone=auto'
+    )
+      .then(function (t) {
+        var c = JSON.parse(t).current;
+        if (!c || typeof c.temperature_2m !== 'number') return;
+        temperature = Math.round(c.temperature_2m);
+        updateWords();
+      })
+      ['catch'](function () {});
   }
 
   // ---------------------------------------------------------------- guest
-  var guestStatus = 'Not checked yet';
+  var guestStatus = 'Not checked yet',
+    emptyBefore = false;
   function refreshGuest() {
     var room = get('room');
-    if (PREVIEW) {
-      guest = { room: room, name: room ? PREVIEW.guest || '' : '' };
-      guestStatus = 'Preview: ' + (guest.name || 'no guest');
-      renderGreeting();
-      return Promise.resolve();
-    }
     if (!room) {
       guestStatus = 'Room number not set';
-      renderGreeting();
+      updateWords();
       return Promise.resolve();
     }
-    return fetchText(get('guestUrl')).then(function (t) {
-      if (/^\s*</.test(t)) {
-        guestStatus = 'Sheet not readable';
-        return;
+    return fetchText(get('guestUrl')).then(
+      function (t) {
+        if (/^\s*</.test(t)) {
+          guestStatus = 'Sheet not readable';
+          return;
+        }
+        if (room !== get('room')) return;
+        var name = pickGuest(parseCsv(t), room, new Date(), get('checkout'));
+        // A name that is suddenly gone may be a row being edited right now: believe it
+        // only when the next check says the same.
+        if (!name && guestName() && !emptyBefore) {
+          emptyBefore = true;
+          guestStatus = 'No name in the sheet, checking again';
+          return;
+        }
+        emptyBefore = false;
+        guest = { room: room, name: name };
+        save('amadi.guest', guest);
+        guestStatus = name ? 'OK: ' + name : 'OK: no guest in room ' + room;
+        updateWords();
+      },
+      function (e) {
+        guestStatus = 'Offline (' + e.message + ')';
       }
-      var name = pickGuest(parseCsv(t), room, new Date(), get('checkout'));
-      guest = { room: room, name: name };
-      save('amadi.guest', guest);
-      guestStatus = name ? 'OK: ' + name : 'OK: no guest in room ' + room;
-      renderGreeting();
-    }, function (e) {
-      guestStatus = 'Offline (' + e.message + ')';
+    );
+  }
+
+  // ---------------------------------------------------------------- the sheet's TVs tab
+  // Once per TV: adds its model, MAC addresses and room. After that the tab decides: a room
+  // number changed there comes to the TV within 15 minutes.
+  var tvStatus = '',
+    tvBusy = false,
+    model = '';
+  function tabUrl(values) {
+    var url = String(get('guestUrl')).split('?')[0];
+    Object.keys(values).forEach(function (key, i) {
+      url += (i ? '&' : '?') + key + '=' + encodeURIComponent(values[key]);
+    });
+    return url;
+  }
+  function sendTv() {
+    var macs = hello && hello.macs,
+      room = String(get('room') || '').trim();
+    if (!room || !macs || (!macs.wifi && !macs.eth)) {
+      tvStatus = room ? 'MAC address not known yet' : 'Room number not set';
+      return Promise.resolve(false);
+    }
+    return fetchText(
+      tabUrl({
+        action: 'tv',
+        model: model,
+        wifi: macs.wifi,
+        eth: macs.eth,
+        room: room
+      }),
+      30000
+    ).then(
+      function (t) {
+        var ok = /^\s*ok/.test(t);
+        if (ok && room === String(get('room')).trim())
+          save('amadi.tvSent', room);
+        tvStatus = ok ? 'This TV is in the TVs tab' : 'Sheet did not confirm';
+        return ok;
+      },
+      function (e) {
+        tvStatus = 'Could not send (' + e.message + ')';
+        return false;
+      }
+    );
+  }
+  function syncRoom() {
+    var macs = hello && hello.macs,
+      room = String(get('room') || '').trim();
+    if (tvBusy || !macs || (!macs.wifi && !macs.eth)) return;
+    tvBusy = true;
+    function end() {
+      tvBusy = false;
+    }
+    // A room set on the TV that the tab doesn't have yet goes there first.
+    if (room && load('amadi.tvSent', '') !== room) {
+      sendTv().then(end, end);
+      return;
+    }
+    fetchText(
+      tabUrl({ action: 'tvroom', wifi: macs.wifi, eth: macs.eth }),
+      30000
+    )
+      .then(function (t) {
+        var m = /^\s*room:(.*)$/.exec(t.split('\n')[0]),
+          next = m ? m[1].trim() : '';
+        if (room) tvStatus = 'This TV is in the TVs tab';
+        if (
+          !next ||
+          next.length > 12 ||
+          next === room ||
+          room !== String(get('room') || '').trim()
+        )
+          return;
+        set('room', next);
+        save('amadi.tvSent', next);
+        updateWords();
+        refreshGuest();
+      })
+      .then(end, end);
+  }
+
+  // ---------------------------------------------------------------- promos
+  // The staff portal's TV promos: a tall photo or video between two times. It comes, changes
+  // and leaves as the shutters of a beach house. Only to look at. At most one video is open,
+  // and none while an app is in front.
+  var saved = load('amadi.promos', null),
+    promoList = (saved && saved.promos) || [],
+    behind = 0, // how far this TV's clock is behind the portal's
+    notBefore = saved ? saved.now : null, // until the portal has answered
+    firstSeen = {},
+    promoTimer = null,
+    promoFailures = 0,
+    promoAsked = -1e9;
+  function takePromos(json) {
+    behind = json.now - Date.now();
+    notBefore = null;
+    promoList = json.promos.filter(function (p) {
+      return p && /^[0-9a-f]{32}$/.test(p.file) && typeof p.start === 'number';
+    });
+    save('amadi.promos', { now: json.now, promos: promoList });
+    updatePromos();
+  }
+  function refreshPromos() {
+    clearTimeout(promoTimer);
+    promoAsked = now();
+    function end(ok) {
+      promoFailures = ok ? 0 : promoFailures + 1;
+      clearTimeout(promoTimer);
+      promoTimer = setTimeout(
+        refreshPromos,
+        ok
+          ? 300000
+          : Math.min(
+              300000,
+              20000 * Math.pow(2, Math.min(promoFailures - 1, 5))
+            )
+      );
+    }
+    function direct() {
+      fetchText(PORTAL + 's', 20000)
+        .then(function (t) {
+          var json = JSON.parse(t);
+          if (!json || json.ok !== true || !Array.isArray(json.promos))
+            throw Error('unexpected');
+          takePromos(json);
+        })
+        .then(
+          function () {
+            end(true);
+          },
+          function () {
+            end(false);
+          }
+        );
+    }
+    if (!runBridge) return direct();
+    var done = false,
+      timer = setTimeout(function () {
+        done = true;
+        direct();
+      }, 40000);
+    luna(SERVICE + 'amadiPromos', {}, function (r) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (!r || r.returnValue !== true || !r.list) return direct();
+      media = r.media || media;
+      takePromos(r.list);
+      end(true);
     });
   }
-  function refreshTicker() {
-    if (PREVIEW) return;
-    var url = tickerUrl();
-    if (!url) return;
-    fetchText(url).then(function (t) {
-      if (/^\s*</.test(t)) return;
-      var list = parseCsv(t)
-        .slice(1)
-        .map(function (r) {
-          return String(r[0] || '').trim();
-        })
-        .filter(Boolean);
-      if (list.length) {
-        ticker = list;
-        save('amadi.ticker', list);
+  function kept(p) {
+    return !!media.base && media.ready.indexOf(p.file) >= 0;
+  }
+  // What to show now. A promo that is still being saved on this TV waits up to 3 minutes for
+  // that; after that (or without the service) it comes straight from the portal.
+  function currentPromos() {
+    var t = Date.now() + behind;
+    if (notBefore !== null && t < notBefore) return [];
+    return promoList.filter(function (p) {
+      if (p.start > t || (typeof p.end === 'number' && t >= p.end))
+        return false;
+      if (kept(p) || !runBridge) return true;
+      if (firstSeen[p.file] === undefined) firstSeen[p.file] = now();
+      return now() - firstSeen[p.file] > 180000;
+    });
+  }
+  function samePromo(a, b) {
+    return (
+      a.file === b.file &&
+      (a.title || '') === (b.title || '') &&
+      (a.line || '') === (b.line || '')
+    );
+  }
+
+  var top = null, // the slide there now: { promo, still, card, el, video }
+    under = null, // the one it takes the place of
+    move = null, // open | turn | close
+    shown = false,
+    turn = 0, // counts what was asked for last, so slow loading never overrides it
+    nextTimer = null,
+    watchTimer = null,
+    current = [],
+    lastPromo = '',
+    loading = false,
+    failedAt = {};
+  function mediaUrl(p, small, stream) {
+    if (kept(p) && !stream)
+      return media.base + p.file + (small ? '.small' : '');
+    return PORTAL + '/' + p.file + (small ? '/small' : '');
+  }
+  function stopVideo(slide) {
+    clearTimeout(nextTimer);
+    clearInterval(watchTimer);
+    if (!slide || !slide.video) return;
+    var v = slide.video;
+    slide.video = null;
+    v.onplaying = v.ontimeupdate = v.onended = v.onerror = null;
+    try {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    } catch (_) {}
+    if (v.parentNode) v.parentNode.removeChild(v);
+  }
+  function makeSlide(promo, done) {
+    function use(img) {
+      if (!img) return done(null);
+      done({
+        promo: promo,
+        still: img,
+        card: S.promoCard(
+          { title: promo.title || '', line: promo.line || '' },
+          img
+        ),
+        video: null
+      });
+    }
+    var small = promo.kind === 'video';
+    loadImage(mediaUrl(promo, small), function (img) {
+      if (img || !kept(promo)) return use(img);
+      loadImage(mediaUrl(promo, small, true), use);
+    });
+  }
+  // The poster at rest: the finished card, and over it the video with the words again.
+  function rest() {
+    promoEl.innerHTML = '';
+    promoEl.appendChild(top.card);
+    promoEl.hidden = false;
+    shuttersEl.hidden = true;
+  }
+  function startMove(next) {
+    move = next;
+    moveAt = now();
+    shown = true;
+    drawMove(0);
+    shuttersEl.hidden = false;
+    promoEl.hidden = true;
+    dots();
+    wake();
+  }
+  // True while the slats turn.
+  function drawMove(s) {
+    if (move === null) return false;
+    var front = move === 'close' ? top : move === 'turn' ? under : null;
+    if (s < S.SHUTTER[move]) {
+      S.drawShutters(
+        shuttersEl.getContext('2d'),
+        move,
+        s,
+        front && front.card,
+        move === 'close' ? null : top && top.card
+      );
+      // From here on nothing is left where the app tiles come back.
+      if (
+        move === 'close' &&
+        s >= 0.98 &&
+        scene.place === S.BESIDE &&
+        !moving()
+      )
+        updateWords(S.NORMAL);
+      return true;
+    }
+    var was = move;
+    move = moveAt = null;
+    under = null;
+    if (was === 'close') {
+      clearPoster();
+      if (scene.place === S.BESIDE && !moving()) updateWords(S.NORMAL);
+      updatePromos();
+      return false;
+    }
+    rest();
+    dots();
+    play();
+    updatePromos();
+    return false;
+  }
+  function clearPoster() {
+    turn++;
+    loading = false;
+    stopVideo(top);
+    top = under = null;
+    move = moveAt = null;
+    shown = false;
+    promoEl.innerHTML = '';
+    promoEl.hidden = shuttersEl.hidden = true;
+    dots();
+  }
+  function showPromo(promo) {
+    var mine = ++turn;
+    clearTimeout(nextTimer);
+    loading = true;
+    makeSlide(promo, function (slide) {
+      if (mine !== turn) return;
+      loading = false;
+      if (!slide) {
+        // Can't be read: the next one, after a pause.
+        failedAt[promo.file] = now();
+        nextTimer = setTimeout(function () {
+          after(promo);
+        }, 6000);
+        return;
       }
-    }, function () {});
+      delete failedAt[promo.file];
+      stopVideo(top);
+      if (shown && top) {
+        under = top;
+        top = slide;
+        lastPromo = promo.file;
+        startMove('turn');
+      } else {
+        top = slide;
+        enterPromo();
+      }
+    });
+  }
+  // Opens the shutters, once everything else has made way.
+  function enterPromo() {
+    if (!top || !front || mode === 'start' || introAt !== null) return;
+    if (scene.place !== S.BESIDE) {
+      if (moving() || !scene.dock) return; // settled() comes back here
+      updateWords(S.BESIDE);
+    }
+    lastPromo = top.promo.file;
+    turn++;
+    loading = false;
+    openedAt = now();
+    startMove('open');
+  }
+  var openedAt = -1e9;
+  function after(promo) {
+    if (!current.length || move !== null) return;
+    var at = -1;
+    current.forEach(function (p, i) {
+      if (p.file === promo.file) at = i;
+    });
+    var next = current[(at + 1) % current.length];
+    if (next.file !== promo.file || !top) showPromo(next);
+  }
+  function play() {
+    stopVideo(top);
+    if (
+      !top ||
+      !shown ||
+      move !== null ||
+      !front ||
+      offOn ||
+      (mode !== 'welcome' && mode !== 'home')
+    )
+      return;
+    var slide = top,
+      promo = slide.promo,
+      single = current.length < 2;
+    function photoTime() {
+      clearTimeout(nextTimer);
+      if (!single)
+        nextTimer = setTimeout(function () {
+          after(promo);
+        }, 6000);
+    }
+    if (promo.kind !== 'video') return photoTime();
+    (function open(stream) {
+      stopVideo(slide);
+      var v = (slide.video = el('video', 'amadi-video')),
+        seen = false,
+        last = -1;
+      v.muted = true;
+      v.setAttribute('muted', '');
+      v.setAttribute('playsinline', '');
+      v.preload = 'auto';
+      v.loop = single;
+      v.ontimeupdate = function () {
+        if (seen || !(v.currentTime > 0)) return;
+        // It plays: over the still picture, with the words and the edge on top.
+        seen = true;
+        v.style.objectFit = S.fillsBox(v) ? 'cover' : 'contain';
+        v.style.opacity = '1';
+      };
+      v.onended = function () {
+        after(promo);
+      };
+      v.onerror = function () {
+        if (slide.video !== v) return;
+        if (!stream && kept(promo)) return open(true);
+        stopVideo(slide); // the picture stays
+        photoTime();
+      };
+      v.src = mediaUrl(promo, false, stream);
+      if (promoEl.firstChild) {
+        promoEl.appendChild(v);
+        promoEl.appendChild(
+          S.promoCard({ title: promo.title || '', line: promo.line || '' })
+        );
+      }
+      var started = v.play();
+      if (started && started['catch']) started['catch'](function () {});
+      // Some TVs' decoders hang now and then: start again when nothing moved for 10 seconds.
+      watchTimer = setInterval(function () {
+        if (slide.video !== v || v.ended) return;
+        if (v.currentTime === last) {
+          if (single) play();
+          else after(promo);
+        }
+        last = v.currentTime;
+      }, 10000);
+    })(false);
+  }
+  function dots() {
+    dotsEl.innerHTML = '';
+    var on = shown && current.length > 1 && move !== 'open' && move !== 'close';
+    dotsEl.style.opacity = on ? '1' : '0';
+    if (!on) return;
+    current.forEach(function (p) {
+      dotsEl.appendChild(el('i', top && p.file === top.promo.file ? 'on' : ''));
+    });
+  }
+  // Brings the poster in line with what should be on now.
+  function updatePromos() {
+    if (!amadi) return;
+    current = currentPromos();
+    if (!front || mode === 'start' || mode === 'off' || introAt !== null)
+      return;
+    if (!current.length) {
+      if (shown && move === null) {
+        stopVideo(top);
+        turn++;
+        loading = false;
+        startMove('close');
+      } else if (!shown && scene.place === S.BESIDE && !moving())
+        updateWords(S.NORMAL);
+      return;
+    }
+    if (move !== null || loading) return;
+    if (shown && top) {
+      var still = current.some(function (p) {
+        return samePromo(p, top.promo);
+      });
+      if (!still) {
+        var same = current.filter(function (p) {
+          return p.file === top.promo.file;
+        })[0];
+        showPromo(same || current[0]);
+      } else if (
+        dotsEl.children.length !== (current.length > 1 ? current.length : 0)
+      ) {
+        dots();
+        play();
+      }
+      return;
+    }
+    if (top) return enterPromo();
+    if (moving()) return;
+    var first = current.filter(function (p) {
+      return p.file === lastPromo;
+    })[0];
+    first = first || current[0];
+    if (
+      failedAt[first.file] !== undefined &&
+      now() - failedAt[first.file] < 6000
+    )
+      return;
+    showPromo(first);
+  }
+
+  // ---------------------------------------------------------------- message cards
+  // On this screen: a card with a small moving beach. Over an app the TV only allows its own
+  // plain message, which the service shows.
+  function cardWords(kind) {
+    if (kind === 'dinner') {
+      var at = minutes(get('dinner')),
+        dial = String(get('restaurant') || '').trim();
+      var out = [
+        'Kitchen closes in 15 minutes',
+        'Last orders *' + clockText(((at < 0 ? 1335 : at) + 15) % 1440) + '*'
+      ];
+      if (dial) out.push('Dial *' + dial + '* for dinner');
+      return out;
+    }
+    if (kind === 'sunset') {
+      var set = sunset(new Date()),
+        where = 'See it from the beach';
+      return set < 0
+        ? ['Sunset starts in 15 minutes', where]
+        : ['Sunset starts in 15 minutes', '*' + clockText(set) + '*', where];
+    }
+    var end = minutes(get('quietEnd'));
+    return [
+      'Quiet hours',
+      'Volume is limited until',
+      '*' + clockText(end < 0 ? 420 : end) + '*'
+    ];
+  }
+  function plainText(kind) {
+    var w = cardWords(kind);
+    return (
+      w[0] +
+      '. ' +
+      w.slice(1).join(kind === 'quiet' ? ' ' : '. ') +
+      '.'
+    ).replace(/\*/g, '');
+  }
+  // Today's messages: when each one is due.
+  var told = {};
+  function timed(d) {
+    var out = [],
+      day = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+    function add(kind, min) {
+      if (min < 0) return;
+      out.push({
+        id: kind + '-' + day,
+        kind: kind,
+        at: +new Date(
+          d.getFullYear(),
+          d.getMonth(),
+          d.getDate(),
+          Math.floor(min / 60),
+          min % 60
+        )
+      });
+    }
+    add('dinner', minutes(get('dinner')));
+    var set = sunset(d);
+    if (set >= 15) add('sunset', set - 15);
+    return out;
+  }
+  function checkMessages() {
+    var t = Date.now();
+    if (!clockSet(t) || !front) return;
+    timed(new Date()).forEach(function (n) {
+      if (
+        told[n.id] ||
+        t < n.at ||
+        t >= n.at + 60000 ||
+        mode === 'start' ||
+        offOn
+      )
+        return;
+      told[n.id] = true;
+      showCard(n.kind);
+    });
+  }
+  function showCard(kind) {
+    if (!front || mode === 'off' || mode === 'start') return;
+    var tall = kind !== 'quiet',
+      beside =
+        shown &&
+        scene.place === S.BESIDE &&
+        (mode === 'welcome' || mode === 'home'),
+      w = cardWords(kind);
+    // A tall card is on screen: a wide one shouldn't take its place.
+    if (card && card.card.o.tall && !tall) return;
+    var c = new S.Card({
+      kind: kind === 'sunset' ? 'sun' : kind === 'dinner' ? 'lamps' : 'moon',
+      tall: tall,
+      big: tall && beside,
+      title: w[0],
+      lines: w.slice(1),
+      seconds: kind === 'sunset' ? 13 : kind === 'dinner' ? 11 : 6.5
+    });
+    // With a promo, a tall card takes exactly its place and a wide one sits on its top part.
+    var right = !tall && beside ? 100 : 80,
+      head = !beside ? 122 : tall ? 54 : 74;
+    cardEl.innerHTML = '';
+    cardEl.appendChild(c.canvas);
+    cardEl.style.left = 1920 - right - c.w - S.CARD_PAD + 'px';
+    cardEl.style.top = head - S.CARD_PAD + 'px';
+    card = { at: now(), card: c, drawn: -1 };
+    drawCard(0);
+    wake();
+  }
+  function drawCard(t) {
+    if (t >= card.card.o.seconds) {
+      hideCard();
+      return false;
+    }
+    var p = card.card.stand(t),
+      tf =
+        'translate3d(0,' +
+        p.y.toFixed(2) +
+        'px,0) scale(' +
+        p.z.toFixed(4) +
+        ')';
+    cardEl.style.opacity = p.alpha.toFixed(3);
+    cardEl.style.webkitTransform = cardEl.style.transform = tf;
+    // About 30 pictures a second are enough for the slow scene.
+    if (t - card.drawn >= 0.03 || t === 0) {
+      card.drawn = t;
+      card.card.paint(t);
+    }
+    return true;
+  }
+  function hideCard() {
+    card = null;
+    cardEl.innerHTML = '';
+    cardEl.style.opacity = '0';
+  }
+  var sayTimer = null;
+  function say(text) {
+    sayEl.textContent = text;
+    sayEl.className = 'amadi-say amadi-on';
+    clearTimeout(sayTimer);
+    sayTimer = setTimeout(function () {
+      sayEl.className = 'amadi-say';
+    }, 5000);
+  }
+
+  // ---------------------------------------------------------------- turn off when idle
+  // After the set minutes on our own screen with no button pressed: a warning for a minute,
+  // then the TV turns off. Time spent in apps doesn't count.
+  var lastInput = now(),
+    offOn = false,
+    offTimer = null,
+    offAt = 0;
+  function touch() {
+    lastInput = now();
+  }
+  function checkIdle() {
+    if (!front || offOn || mode === 'off' || mode === 'start') return;
+    var limit = number('offMinutes');
+    // Without the TV's permission we can't turn it off: then no warning either.
+    if (limit <= 0 || remoteState !== 'ready') return;
+    if (now() - lastInput < Math.max(0, limit * 60 - 60) * 1000) return;
+    offOn = true;
+    offAt = now() + 60000;
+    stopVideo(top);
+    hideCard();
+    offEl.innerHTML = '';
+    var box = el('div', 'amadi-off-card'),
+      moon = S.canvas(180, 220),
+      text = el('div', 'amadi-off-text'),
+      title = el('div', 'amadi-off-title'),
+      left = el('b');
+    title.appendChild(doc.createTextNode('This TV will turn'));
+    title.appendChild(el('br'));
+    title.appendChild(doc.createTextNode('off in '));
+    title.appendChild(left);
+    text.appendChild(title);
+    text.appendChild(
+      el('div', 'amadi-off-line', 'Press any button to keep it on')
+    );
+    box.appendChild(moon);
+    box.appendChild(text);
+    offEl.appendChild(box);
+    offEl.hidden = false;
+    var ctx = moon.getContext('2d'),
+      began = now();
+    clearInterval(offTimer);
+    function step() {
+      var n = Math.ceil((offAt - now()) / 1000);
+      if (n <= 0) {
+        cancelOff();
+        luna(SERVICE + 'amadiOff', {}, function (r) {
+          if (!r || r.returnValue !== true) play();
+        });
+        return;
+      }
+      left.textContent = n + ' second' + (n === 1 ? '' : 's');
+      ctx.clearRect(0, 0, 180, 220);
+      S.drawBeach(ctx, 'moon', 180, 220, (now() - began) / 1000, 13);
+    }
+    step();
+    offTimer = setInterval(step, 66);
+  }
+  function cancelOff() {
+    clearInterval(offTimer);
+    offOn = false;
+    offEl.hidden = true;
+    touch();
+    if (shown && move === null) play();
   }
 
   // ---------------------------------------------------------------- dock
@@ -703,21 +1675,11 @@
     try {
       if (lib) out = out.concat(lib.visible() || [], lib.available() || []);
     } catch (_) {}
-    if (!out.length && root.TV_APPS && root.TV_APPS.apps) out = root.TV_APPS.apps;
+    if (!out.length && root.TV_APPS && root.TV_APPS.apps)
+      out = root.TV_APPS.apps;
     return out.filter(function (a) {
       return a && a.id && !a.input;
     });
-  }
-  // Amadi's own 512x360 tile artwork, filling the tile; the name if the file is missing.
-  function tileFace(t, slot) {
-    var img = el('img');
-    img.alt = slot.label;
-    img.onerror = function () {
-      t.innerHTML = '';
-      t.appendChild(el('span', '', slot.label));
-    };
-    img.src = slot.icon;
-    t.appendChild(img);
   }
   function resolveDock() {
     var apps = allApps();
@@ -725,37 +1687,44 @@
       var found = null;
       apps.forEach(function (a) {
         var title = String(a.title || '').toLowerCase();
-        if (!found && t.slot.names.some(function (n) { return title.indexOf(n) >= 0; })) found = a;
+        if (
+          !found &&
+          t.slot.names.some(function (n) {
+            return title.indexOf(n) >= 0;
+          })
+        )
+          found = a;
       });
       apps.forEach(function (a) {
         if (!found && t.slot.ids.indexOf(a.id) >= 0) found = a;
       });
-      // The tile shows Amadi's own artwork; the TV's app is only needed to launch it.
       if (found) t.app = found;
-      t.el.classList.toggle('amadi-missing', !t.app);
     });
   }
-  // The selected tile grows from 300x169 to 368x207 (keeping its left edge); the tiles
-  // after it move right to make room. The glow and the app name follow it.
-  var TILE_W = 300, TILE_STEP = 330, FOCUS_SCALE = 368 / 300, GROW = 368 - 300;
+  // How far each tile has grown: 1 = selected.
+  var grownFrom = [1, 0, 0, 0, 0];
+  function weights() {
+    var p =
+      selectAt === null ? 1 : S.select(Math.min(1, (now() - selectAt) / 260));
+    return tiles.map(function (t, i) {
+      var a = grownFrom[i] || 0;
+      return Math.max(0, a + ((i === focused ? 1 : 0) - a) * p);
+    });
+  }
   function focusTile(i) {
-    focused = Math.max(0, Math.min(tiles.length - 1, i));
-    tiles.forEach(function (t, k) {
-      var tf = k < focused ? 'none' : k === focused
-        ? 'translateX(' + GROW / 2 + 'px) scale(' + FOCUS_SCALE.toFixed(4) + ')'
-        : 'translateX(' + GROW + 'px)';
-      t.el.style.webkitTransform = t.el.style.transform = tf;
-      t.el.classList.toggle('amadi-focus', k === focused);
-    });
-    var x = 'translateX(' + focused * TILE_STEP + 'px)';
-    labelEl.style.webkitTransform = labelEl.style.transform = x;
-    glowWrap.firstChild.style.webkitTransform = glowWrap.firstChild.style.transform = x;
-    labelEl.textContent = tiles[focused].slot.label;
+    i = Math.max(0, Math.min(tiles.length - 1, i));
+    if (i === focused) return;
+    grownFrom = weights();
+    focused = i;
+    selectAt = now();
+    redraw();
   }
+  var noticeTimer = null;
   // Shows "Opening <app>" with the sign-in notice for 5 seconds, then starts the app.
   function launch(t) {
     if (mode === 'notice') return;
     mode = 'notice';
+    stopVideo(top);
     noticeTitle.textContent = 'Opening ' + t.slot.label;
     noticeEl.classList.remove('amadi-running');
     noticeEl.hidden = false;
@@ -773,55 +1742,152 @@
     clearTimeout(noticeTimer);
     noticeEl.hidden = true;
     noticeEl.classList.remove('amadi-running');
-    if (mode === 'notice') mode = 'home';
+    if (mode !== 'notice') return;
+    mode = 'home';
+    if (front && shown && move === null) play();
   }
   function startApp(t) {
     var id = t.app ? t.app.id : t.slot.ids[0];
-    luna('luna://com.webos.applicationManager/launch', { id: id, params: {} }, function (r) {
-      if (r.returnValue === false && root.HomeAppControls && root.HomeAppControls.launch)
-        root.HomeAppControls.launch(id, t.slot.label);
-    });
+    luna(
+      'luna://com.webos.applicationManager/launch',
+      { id: id, params: {} },
+      function (r) {
+        if (r.returnValue !== false) return;
+        if (t.app && root.HomeAppControls && root.HomeAppControls.launch)
+          root.HomeAppControls.launch(id, t.slot.label);
+        else
+          say(
+            t.slot.label +
+              ' is not installed on this TV. Please contact the front desk.'
+          );
+      }
+    );
   }
 
-  // ---------------------------------------------------------------- welcome -> home
+  // ---------------------------------------------------------------- palm, welcome, home
+  var intro = null,
+    introStart = 0;
+  function drawIntro(t) {
+    intro.draw(t);
+    drawPhoto(0, S.INTRO.photo(t));
+  }
+  function endIntro() {
+    introAt = null;
+    intro = null;
+    if (introEl.parentNode) introEl.parentNode.removeChild(introEl);
+    introEl.width = introEl.height = 1;
+    if (mode === 'start') mode = 'welcome';
+    drawPhoto(reveal(), 1);
+    settled();
+  }
+  // The palm stands still until everything behind it is drawn and the TV shows our screen:
+  // only then does it run smoothly.
+  var bootKey = '',
+    prepared = false;
+  function tryIntro() {
+    if (
+      mode !== 'start' ||
+      introAt !== null ||
+      introStart ||
+      !prepared ||
+      !front
+    )
+      return;
+    introStart = 1;
+    whenHello(2500, function () {
+      var b = hello && hello.boot;
+      bootKey = (b && b.id) || '';
+      var before = load('amadi.boot', '');
+      if (bootKey && before === bootKey && b.uptime > 180) {
+        // Not a start of the TV: only our page was opened again. Straight to the home screen.
+        mode = 'home';
+        endIntro();
+        updatePromos();
+        return;
+      }
+      if (bootKey) save('amadi.boot', bootKey);
+      powerOnVolume();
+      startIntro();
+    });
+  }
+  function startIntro() {
+    var sound = null,
+      gone = false;
+    function go() {
+      if (gone) return;
+      gone = true;
+      introAt = now();
+      wake();
+    }
+    try {
+      sound = new root.Audio('amadi/start_up.mp3');
+      sound.onplaying = go;
+      sound.onerror = go;
+      var started = sound.play();
+      if (started && started['catch']) started['catch'](go);
+    } catch (_) {
+      go();
+    }
+    setTimeout(go, 700);
+  }
   function showWelcome() {
+    if (mode === 'start') return;
+    endNotice();
+    settingsEl.hidden = true;
+    editing = null;
     mode = 'welcome';
     amadi.hidden = false;
-    settingsEl.hidden = true;
-    amadi.classList.remove('amadi-home');
-    focusTile(focused);
-    renderGreeting();
-    // Open the sharp photo now so the change to home doesn't wait for it.
-    var pre = new Image();
-    pre.src = WALLPAPERS[wallIndex] + '.jpg';
+    revealAt = null;
+    heldKey = null;
+    touch();
+    if (selectAt === null && focused) {
+      focused = 0;
+    }
+    drawPhoto(0, 1);
+    redraw();
+    updateWords();
+    refreshGuest();
+    refreshWeather();
+    // The shutters open once more.
+    if (shown && move === null && now() - openedAt > 4000) {
+      stopVideo(top);
+      openedAt = now();
+      startMove('open');
+    } else updatePromos();
   }
-  var introTimer = null;
   function goHome() {
-    var fromWelcome = !amadi.classList.contains('amadi-home');
+    var fromWelcome = mode === 'welcome';
     mode = 'home';
     amadi.hidden = false;
     settingsEl.hidden = true;
     if (fromWelcome) {
-      amadi.classList.add('amadi-intro');
-      clearTimeout(introTimer);
-      introTimer = setTimeout(function () { amadi.classList.remove('amadi-intro'); }, 3200);
+      grownFrom = [1, 0, 0, 0, 0];
+      focused = 0;
+      selectAt = null;
+      revealAt = now();
     }
-    amadi.classList.add('amadi-home');
-    renderGreeting();
-    placeGreeting();
-    focusTile(0);
+    redraw();
+    if (!fromWelcome) {
+      updateWords();
+      if (shown && move === null) play();
+      updatePromos();
+    }
   }
 
-  // ---------------------------------------------------------------- staff settings
+  // ---------------------------------------------------------------- staff menu
   var rows = [],
     rowFocus = 0,
-    editingRoom = null;
+    editing = null, // { name, text } while a number is typed
+    pairText = '';
   var killArmed = false;
   // Staff option: stop this launcher taking the Home button, open LG Home and close
   // this window. Turn it back on in Clean Your TV settings > Change Home.
   function lunaCall(method, payload, done) {
-    var finished = false, b;
-    var t = root.setTimeout(function () { finish(null); }, 6000);
+    var finished = false,
+      b;
+    var t = root.setTimeout(function () {
+      finish(null);
+    }, 6000);
     function finish(r) {
       if (finished) return;
       finished = true;
@@ -832,25 +1898,40 @@
       b = new root.PalmServiceBridge();
       b.onservicecallback = function (raw) {
         var r = null;
-        try { r = JSON.parse(raw); } catch (_) {}
+        try {
+          r = JSON.parse(raw);
+        } catch (_) {}
         finish(r);
       };
-      b.call('luna://com.gathin.tvhome.renewal/' + method, JSON.stringify(payload || {}));
-    } catch (_) { finish(null); }
+      b.call(
+        'luna://com.gathin.tvhome.renewal/' + method,
+        JSON.stringify(payload || {})
+      );
+    } catch (_) {
+      finish(null);
+    }
   }
   function killLauncher() {
     killArmed = false;
     settingsEl.hidden = true;
     mode = 'off';
     amadi.hidden = true;
-    var win = root.NoRootHomeWindow, launch = null;
-    try { launch = win && win.token(); } catch (_) {}
+    var win = root.NoRootHomeWindow,
+      launch = null;
+    try {
+      launch = win && win.token();
+    } catch (_) {}
     lunaCall('setHomeControl', { enabled: false }, function () {
       lunaCall('openLGHome', {}, function (r) {
         if (r && r.returnValue === true && win) {
-          try { win.dismissAfterLaunch(launch, true); return; } catch (_) {}
+          try {
+            win.dismissAfterLaunch(launch, true);
+            return;
+          } catch (_) {}
         }
-        try { root.close(); } catch (_) {}
+        try {
+          root.close();
+        } catch (_) {}
       });
     });
   }
@@ -858,7 +1939,9 @@
     killArmed = false;
     mode = 'settings';
     rowFocus = 0;
-    editingRoom = null;
+    editing = null;
+    pairText = '';
+    stopVideo(top);
     settingsEl.hidden = false;
     renderSettings();
   }
@@ -866,30 +1949,125 @@
     settingsEl.hidden = true;
     goHome();
   }
+  function numberRow(label, name, empty, suffix, saved) {
+    var value = get(name);
+    return {
+      label: label,
+      value:
+        editing && editing.name === name
+          ? editing.text + '_'
+          : value === ''
+            ? empty
+            : value + (suffix || ''),
+      act: function () {
+        if (!editing) {
+          editing = { name: name, text: '' };
+          return;
+        }
+        var text = editing.text;
+        editing = null;
+        set(name, text);
+        if (saved) saved(text);
+        pushConfig();
+      }
+    };
+  }
+  function networkText() {
+    var bits = [network.wired ? 'Cable' : network.name || 'Wi-Fi'];
+    if (!network.online) bits.push('no internet');
+    ((hello && hello.addresses) || []).slice(0, 1).forEach(function (a) {
+      bits.push(a.ip);
+    });
+    return bits.join('  \u00b7  ');
+  }
+  function macText() {
+    var m = (hello && hello.macs) || {};
+    return (
+      [m.wifi && 'Wi-Fi ' + m.wifi, m.eth && 'Cable ' + m.eth]
+        .filter(Boolean)
+        .join('  \u00b7  ') || 'Not known'
+    );
+  }
+  function pair() {
+    pairText = 'Press "Yes" in the question on this TV';
+    renderSettings();
+    luna(SERVICE + 'amadiPair', {}, function (r) {
+      if (r && r.returnValue === true && r.key) {
+        save('amadi.remote', r.key);
+        pairText = '';
+        powerOnVolume();
+      } else pairText = 'Not allowed. Press OK to try again';
+      if (mode === 'settings') renderSettings();
+    });
+  }
   function renderSettings() {
     rows = [
-      { label: 'Room number', value: editingRoom !== null ? editingRoom + '_' : get('room') || 'Not set', act: function () {
-        if (editingRoom === null) editingRoom = '';
-        else {
-          set('room', editingRoom);
-          editingRoom = null;
-          guestStatus = 'Checking…';
+      numberRow('Room number', 'room', 'Not set', '', function () {
+        guestStatus = 'Checking\u2026';
+        emptyBefore = false;
+        updateWords();
+        refreshGuest().then(renderSettings);
+        syncRoom();
+      }),
+      {
+        label: 'Guest',
+        value: guestStatus,
+        act: function () {
+          guestStatus = 'Checking\u2026';
           refreshGuest().then(renderSettings);
         }
-      } },
-      { label: 'Guest', value: guestStatus + (guest && guest.name && guest.room === get('room') ? '' : ''), act: function () {
-        guestStatus = 'Checking…';
-        renderSettings();
-        refreshGuest().then(function () { refreshTicker(); renderSettings(); });
-      } },
-      { label: 'Show the welcome screen', value: '', act: function () { settingsEl.hidden = true; showWelcome(); } },
-      { label: 'Open Clean Your TV settings', value: '', act: function () { hideAmadi(); } },
-      { label: 'Kill launcher (go to LG Home)', value: killArmed ? 'Press OK again to confirm' : '', act: function () {
-        if (!killArmed) { killArmed = true; renderSettings(); return; }
-        killLauncher();
-      } },
+      },
+      {
+        label: 'Allow volume and turning off',
+        value:
+          pairText ||
+          (remoteState === 'ready'
+            ? 'Allowed'
+            : load('amadi.remote', '')
+              ? 'Connecting\u2026'
+              : 'Not allowed yet. Press OK'),
+        act: pair
+      },
+      numberRow('Volume at power-on', 'startVolume', 'Off'),
+      numberRow(
+        'Quiet hours volume limit (10 PM to 7 AM)',
+        'quietLimit',
+        'Off'
+      ),
+      numberRow(
+        'Turn off after no button for',
+        'offMinutes',
+        'Never',
+        ' minutes',
+        touch
+      ),
+      {
+        label: 'Show the welcome screen',
+        value: 'or press 0000',
+        act: function () {
+          settingsEl.hidden = true;
+          showWelcome();
+        }
+      },
+      {
+        label: 'Open Clean Your TV settings',
+        value: '',
+        act: hideAmadi
+      },
+      {
+        label: 'Kill launcher (go to LG Home)',
+        value: killArmed ? 'Press OK again to confirm' : '',
+        act: function () {
+          if (!killArmed) {
+            killArmed = true;
+            return;
+          }
+          killLauncher();
+        }
+      },
       { label: 'Close', value: '', act: closeSettings }
     ];
+    if (mode !== 'settings') return;
     settingsEl.innerHTML = '';
     settingsEl.appendChild(el('h1', '', 'Amadi settings'));
     rows.forEach(function (r, i) {
@@ -898,17 +2076,37 @@
       row.appendChild(el('span', 'amadi-value', r.value));
       settingsEl.appendChild(row);
     });
-    settingsEl.appendChild(el('div', 'amadi-hint', editingRoom !== null
-      ? 'Type the room number with the number keys, then press OK. Back deletes.'
-      : 'Room number: select it, press OK, type the number, press OK. Guest: press OK to check the sheet now.'));
+    settingsEl.appendChild(
+      el(
+        'div',
+        'amadi-hint',
+        editing
+          ? 'Type the number with the number keys, then press OK. Back deletes.'
+          : 'To change a number: press OK, type it, press OK. Empty means off.'
+      )
+    );
+    var facts = el('div', 'amadi-facts');
+    [
+      ['Network', networkText()],
+      ['MAC address', macText()],
+      ['TVs tab', tvStatus || 'Not checked yet'],
+      ['Build', BUILD]
+    ].forEach(function (f) {
+      var line = el('div');
+      line.appendChild(el('b', '', f[0]));
+      line.appendChild(doc.createTextNode(f[1]));
+      facts.appendChild(line);
+    });
+    settingsEl.appendChild(facts);
   }
   function settingsKey(key) {
-    if (editingRoom !== null) {
-      if (key >= 48 && key <= 57) editingRoom = (editingRoom + (key - 48)).slice(0, 6);
+    if (editing) {
+      if (key >= 48 && key <= 57)
+        editing.text = (editing.text + (key - 48)).slice(0, 6);
       else if (key === KEY_BACK || key === KEY_ESC) {
-        if (editingRoom.length) editingRoom = editingRoom.slice(0, -1);
-        else editingRoom = null;
-      } else if (key === KEY_OK) rows[0].act();
+        if (editing.text.length) editing.text = editing.text.slice(0, -1);
+        else editing = null;
+      } else if (key === KEY_OK) rows[rowFocus].act();
       renderSettings();
       return;
     }
@@ -927,19 +2125,26 @@
   // Hands the screen to Clean Your TV until the launcher is opened again (Home).
   function hideAmadi() {
     mode = 'off';
+    settingsEl.hidden = true;
     amadi.hidden = true;
+    clearPoster();
   }
 
   // ---------------------------------------------------------------- keys
   var heldKey = null,
-    armedAfter = 0;
+    armedAfter = 0,
+    codeBuffer = '',
+    codeTimer = null;
+  function swallow(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+  }
   // Key releases and key presses never reach the Clean Your TV screen underneath either.
   function onKeyOther(event) {
     if (mode === 'off') return;
     if (event.type === 'keyup' && event.keyCode === heldKey) heldKey = null;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    swallow(event);
   }
   // Pointer (Magic Remote) clicks: dismiss the welcome; never reach the screen underneath.
   function onPointer(event) {
@@ -948,7 +2153,10 @@
     if (event.type !== 'mousedown') event.preventDefault();
     event.stopPropagation();
     if (event.stopImmediatePropagation) event.stopImmediatePropagation();
-    if (event.type === 'click' && mode === 'welcome') {
+    touch();
+    if (event.type !== 'click') return;
+    if (offOn) return cancelOff();
+    if (mode === 'welcome') {
       armedAfter = Date.now() + 700;
       goHome();
     }
@@ -956,9 +2164,15 @@
   function onKey(event) {
     if (mode === 'off') return;
     var key = event.keyCode;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    swallow(event);
+    touch();
+    if (offOn) {
+      // This press only keeps the TV on.
+      heldKey = key;
+      cancelOff();
+      return;
+    }
+    if (mode === 'start') return;
     if (event.repeat && mode === 'welcome') return;
     if (mode === 'notice') {
       if (key === KEY_BACK || key === KEY_ESC) endNotice();
@@ -968,14 +2182,32 @@
       settingsKey(key);
       return;
     }
-    // 2580 opens staff settings (from the welcome or the home screen).
-    if (key >= 48 && key <= 57) {
+    // Codes, from the welcome or the home screen: only the last numbers count.
+    if (key >= 48 && key <= 57 && !event.repeat) {
       codeBuffer = (codeBuffer + (key - 48)).slice(-4);
       clearTimeout(codeTimer);
-      codeTimer = setTimeout(function () { codeBuffer = ''; }, 3000);
-      if (codeBuffer === '2580') {
+      codeTimer = setTimeout(function () {
         codeBuffer = '';
+      }, 4000);
+      if (/580$/.test(codeBuffer)) {
+        codeBuffer = '';
+        // The breeze gives way.
+        if (revealAt !== null) {
+          revealAt = null;
+          drawPhoto(1000, 1);
+          redraw();
+        }
+        if (mode === 'welcome') {
+          mode = 'home';
+          drawPhoto(1000, 1);
+          redraw();
+        }
         openSettings();
+        return;
+      }
+      if (codeBuffer === '0000') {
+        codeBuffer = '';
+        showWelcome();
         return;
       }
     }
@@ -990,26 +2222,134 @@
     if (key === heldKey || Date.now() < armedAfter) return;
     if (key === 37) focusTile(focused - 1);
     else if (key === 39) focusTile(focused + 1);
-    else if (key === KEY_OK) launch(tiles[focused]);
+    else if (key === KEY_OK && !event.repeat) launch(tiles[focused]);
+  }
+
+  // ---------------------------------------------------------------- in front or behind an app
+  function inFront() {
+    var state = doc.body.getAttribute('data-home-presentation');
+    var hidden = root.HomePageVisibility
+      ? root.HomePageVisibility.isHidden()
+      : doc.hidden;
+    return !hidden && state !== 'closed' && state !== 'overlay';
+  }
+  function look() {
+    var is = inFront();
+    if (is === front) return;
+    front = is;
+    pushConfig();
+    if (!front) {
+      // An app is in front: nothing of ours plays, moves or keeps memory it doesn't need.
+      if (offOn) cancelOff();
+      if (card) hideCard();
+      if (glideAt !== null) {
+        glideAt = null;
+        scene.glide = null;
+      }
+      if (shown || top) clearPoster();
+      return;
+    }
+    touch();
+    if (mode === 'notice') endNotice();
+    if (mode === 'off') goHome();
+    if (mode === 'start') return tryIntro();
+    redraw();
+    updateWords();
+    updatePromos();
+    refreshGuest();
+    syncRoom();
+    if (now() - promoAsked > 60000) refreshPromos();
+  }
+  function onLaunch(event) {
+    var p = event && event.detail;
+    try {
+      if (typeof p === 'string') p = JSON.parse(p);
+      if (!p)
+        p = JSON.parse(
+          (root.webOSSystem || root.PalmSystem).launchParams || '{}'
+        );
+    } catch (_) {
+      p = {};
+    }
+    if (mode === 'notice') endNotice();
+    if (mode === 'off') goHome();
+    // The TV was switched on again.
+    if (p && p.reason === 'wake' && mode !== 'start') {
+      powerOnVolume();
+      showWelcome();
+    }
+    setTimeout(look, 0);
   }
 
   // ---------------------------------------------------------------- start
   function start() {
     if (amadi) return;
     build();
-    tickClock();
-    renderGreeting();
-    showWelcome();
-    showTicker();
-    resolveDock();
-    refreshGuest();
-    refreshTicker();
+    intro = new S.Intro(introEl);
+    intro.draw(0);
+    look();
+    startService();
+    watchNetwork();
     refreshWeather();
-    setInterval(tickClock, 5000);
+    resolveDock();
+    luna(
+      'luna://com.webos.service.tv.systemproperty/getSystemInfo',
+      { keys: ['modelName'] },
+      function (r) {
+        if (r && r.modelName) model = String(r.modelName);
+      }
+    );
+    // The words are drawn with our fonts: these must be in first.
+    var parts = 3;
+    function ready() {
+      if (--parts) return;
+      prepared = true;
+      updateWords();
+      drawPhoto(0, S.INTRO.photo(0));
+      tryIntro();
+    }
+    var fontsIn = false;
+    function fonts() {
+      if (fontsIn) return;
+      fontsIn = true;
+      ready();
+    }
+    if (doc.fonts && doc.fonts.load)
+      root.Promise.all(
+        [
+          '96px "Amadi Serif"',
+          'italic 96px "Amadi Serif"',
+          '300 150px "Amadi Sans"',
+          '36px "Amadi Sans"',
+          '500 36px "Amadi Sans"'
+        ].map(function (f) {
+          return doc.fonts.load(f);
+        })
+      ).then(fonts, fonts);
+    setTimeout(fonts, 4000);
+    loadArt(ready);
+    loadWall(0, ready);
+
+    refreshGuest();
+    // Every TV asks at its own moment, so they don't all read the sheet at once.
+    setTimeout(function () {
+      refreshGuest();
+      setInterval(refreshGuest, 120000);
+    }, Math.random() * 120000);
+    promoTimer = setTimeout(refreshPromos, 2000 + Math.random() * 18000);
+    setInterval(function () {
+      scale();
+      look();
+    }, 1000);
+    setInterval(function () {
+      updateWords();
+      checkMessages();
+      updatePromos();
+      pushConfig();
+    }, 5000);
+    setInterval(checkIdle, 20000);
     setInterval(nextPhoto, WALL_INTERVAL);
-    setInterval(showTicker, 8000);
-    setInterval(refreshGuest, 15 * 60000);
-    setInterval(refreshTicker, 15 * 60000);
+    setInterval(syncRoom, 15 * 60000);
     setInterval(refreshWeather, 30 * 60000);
     // The app list arrives a little after start; keep matching the dock to it.
     var tries = 0;
@@ -1020,36 +2360,43 @@
         setInterval(resolveDock, 60000);
       }
     }, 2000);
-    // Fonts change the name's width; place it again once they are in.
-    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { fitGreeting(); placeGreeting(); });
-    // Wi-Fi icon only while the TV is online.
-    var net = function () { wifiEl.style.display = root.navigator.onLine === false ? 'none' : ''; };
-    root.addEventListener('online', net);
-    root.addEventListener('offline', net);
-    net();
     root.addEventListener('keydown', onKey, true);
     root.addEventListener('keyup', onKeyOther, true);
     root.addEventListener('keypress', onKeyOther, true);
     ['click', 'mousedown', 'mouseup', 'dblclick'].forEach(function (type) {
       root.addEventListener(type, onPointer, true);
     });
-    // Back to Amadi when the launcher is brought up again after "Open Clean Your TV settings".
-    var reshow = function () {
-      if (doc.hidden) return;
-      if (mode === 'notice') endNotice();
-      if (mode === 'off') goHome();
-    };
-    doc.addEventListener('visibilitychange', reshow);
+    if (root.HomePageVisibility) root.HomePageVisibility.onChange(look);
+    if (root.MutationObserver)
+      new root.MutationObserver(look).observe(doc.body, {
+        attributes: true,
+        attributeFilter: ['data-home-presentation']
+      });
+    doc.addEventListener('webOSLaunch', onLaunch);
+    doc.addEventListener('webOSRelaunch', onLaunch);
     // Another copy of this page saved a new room number: show it and look up its guest.
     root.addEventListener('storage', function (e) {
-      if (e.key === KEY) { renderGreeting(); placeGreeting(); refreshGuest(); }
-    });
-    doc.addEventListener('webOSRelaunch', function () {
-      if (mode === 'notice') endNotice();
-      if (mode === 'off') goHome();
+      if (e.key === KEY) {
+        updateWords();
+        refreshGuest();
+        pushConfig();
+      }
     });
   }
-  root.AmadiHome = { showWelcome: function () { if (amadi) showWelcome(); }, goHome: function () { if (amadi) goHome(); } };
-  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start);
+  root.AmadiHome = {
+    showWelcome: function () {
+      if (amadi) showWelcome();
+    },
+    goHome: function () {
+      if (amadi) goHome();
+    },
+    showCard: function (kind) {
+      if (amadi) showCard(kind);
+    },
+    wifiPassword: wifiPassword,
+    sunset: sunset
+  };
+  if (doc.readyState === 'loading')
+    doc.addEventListener('DOMContentLoaded', start);
   else start();
 })(window);

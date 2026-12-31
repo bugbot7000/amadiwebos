@@ -1,0 +1,49 @@
+name: Amadi home screen (fast)
+# Builds only the home screen and publishes it at a fixed address:
+#   releases/download/amadi-home/amadi-home.ipk
+# Send it to a TV that already has the full install with: ./cytv quick amadi-home.ipk
+on:
+  push:
+    branches: [amadi]
+    paths:
+      [
+        'launcher/**',
+        'renewal-service/**',
+        'scripts/amadi-home.py',
+        '.github/workflows/amadi-home.yml'
+      ]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: amadi-home
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: cytv/build-requirements.txt
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund &
+          python -m pip install -q -r cytv/build-requirements.txt
+          wait $!
+      - run: python scripts/amadi-home.py
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view amadi-home --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create amadi-home --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title "Amadi home screen (latest)" --notes "Home screen only, for ./cytv quick. Not an installer."
+          gh release upload amadi-home dist/amadi-home.ipk --clobber --repo "$GITHUB_REPOSITORY"

@@ -40,6 +40,8 @@
       onClose = null,
       previous;
     function rpc(method, payload, cb) {
+      // Amadi: no updates from the original project (see system-updates.js).
+      if (/^(?:check|install)$/.test(method)) return cb(null);
       var b,
         done = false,
         timer = setTimeout(

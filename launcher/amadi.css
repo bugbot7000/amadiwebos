@@ -1,9 +1,21 @@
 /* Amadi Beach Front Resort home screen, drawn over the Clean Your TV launcher.
-   Logical 1920x1080 stage, scaled to the real screen by amadi.js. */
+   Logical 1920x1080 stage, scaled to the real screen by amadi.js. Nearly everything is
+   painted by amadi-scene.js; this places the layers and styles the staff menu. */
 @font-face {
   font-family: 'Amadi Serif';
-  src: url('amadi/fonts/PlayfairDisplay-Medium.ttf');
-  font-weight: 500;
+  src: url('amadi/fonts/PlayfairDisplay-Regular.ttf');
+  font-weight: 400;
+}
+@font-face {
+  font-family: 'Amadi Serif';
+  src: url('amadi/fonts/PlayfairDisplay-Italic.ttf');
+  font-weight: 400;
+  font-style: italic;
+}
+@font-face {
+  font-family: 'Amadi Sans';
+  src: url('amadi/fonts/Roboto-Light.ttf');
+  font-weight: 300;
 }
 @font-face {
   font-family: 'Amadi Sans';
@@ -22,551 +34,186 @@
   top: 0;
   width: 1920px;
   height: 1080px;
+  -webkit-transform-origin: 0 0;
   transform-origin: 0 0;
   overflow: hidden;
   z-index: 2147483000;
-  background: #0f2a2c;
+  background: #000;
   color: #fff;
   font-family: 'Amadi Sans', sans-serif;
   -webkit-font-smoothing: antialiased;
 }
-#amadi[hidden] {
+/* While the TV still decides whether Home may show, the app underneath stays visible. */
+body[data-home-presentation='closed'] #amadi,
+body[data-home-presentation='overlay'] #amadi {
+  visibility: hidden;
+}
+#amadi[hidden],
+#amadi [hidden] {
   display: none;
 }
 #amadi * {
   box-sizing: border-box;
 }
-
-/* Motion rules: everything below animates transform or opacity only (cheap for slow TV
-   chips). The welcome is the base state; #amadi.amadi-home is the home screen. Transitions
-   run only while #amadi.amadi-intro is set (the change from welcome to home), so other
-   changes snap. Hidden home parts sit off screen on the welcome, not faded out. */
-
-/* Photos drift slowly; each slot holds the sharp photo and its pre-blurred copy. */
-.amadi-kb {
-  position: absolute;
-  inset: 0;
-  -webkit-animation: amadi-kb 30s ease-in-out infinite alternate;
-  animation: amadi-kb 30s ease-in-out infinite alternate;
-  will-change: transform;
-}
-@-webkit-keyframes amadi-kb { to { -webkit-transform: scale(1.07) translate(-1.5%, -1%); } }
-@keyframes amadi-kb { to { transform: scale(1.07) translate(-1.5%, -1%); } }
-.amadi-photo {
-  position: absolute;
-  inset: 0;
-  transform: scale(1.12);
-  transition: opacity 2s ease-in-out;
-}
-.amadi-photo img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-#amadi.amadi-home .amadi-photo {
-  transform: none;
-}
-#amadi.amadi-home .amadi-photo .amadi-blur {
-  opacity: 0;
-}
-#amadi.amadi-intro .amadi-photo {
-  transition: opacity 2s ease-in-out, transform 1.8s cubic-bezier(0.16, 1, 0.3, 1);
-}
-#amadi.amadi-intro .amadi-photo .amadi-blur {
-  transition: opacity 1.2s ease;
-}
-.amadi-tint {
-  position: absolute;
-  inset: 0;
-  background: rgba(15, 42, 44, 0.38);
-}
-#amadi.amadi-home .amadi-tint {
-  opacity: 0;
-}
-#amadi.amadi-intro .amadi-tint {
-  transition: opacity 1.2s ease;
-}
-/* Home shading: warm on the left behind the text, dark at the bottom behind the apps. */
-.amadi-scrim-top,
-.amadi-scrim-bottom {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-}
-.amadi-scrim-top {
-  background: linear-gradient(90deg, rgba(20, 10, 4, 0.6) 0%, rgba(20, 10, 4, 0) 55%);
-}
-.amadi-scrim-bottom {
-  background: linear-gradient(rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.85) 100%);
-}
-#amadi.amadi-home .amadi-scrim-top,
-#amadi.amadi-home .amadi-scrim-bottom {
-  opacity: 1;
-}
-#amadi.amadi-intro .amadi-scrim-top,
-#amadi.amadi-intro .amadi-scrim-bottom {
-  transition: opacity 1.2s ease;
-}
-
-/* Clock: large, with a blinking colon; digits drop in one by one. */
-.amadi-clock {
-  position: absolute;
-  left: 112px;
-  top: 110px;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.4);
-}
-.amadi-time-row {
-  white-space: nowrap;
-}
-.amadi-time {
-  font-size: 120px;
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: -3px;
-}
-.amadi-dg {
-  display: inline-block;
-  transform: translateY(-300px) rotate(-12deg);
-}
-.amadi-ampm {
-  display: inline-block;
-  margin-left: 14px;
-  font-size: 34px;
-  opacity: 0.85;
-  transform: scale(0);
-}
-.amadi-dateline {
-  margin-top: 14px;
-  font-size: 28px;
-  opacity: 0.9;
-  white-space: nowrap;
-  transform: translateX(-1000px);
-}
-.amadi-sep,
-.amadi-weather {
-  opacity: 0.8;
-}
-.amadi-wifi {
-  position: absolute;
-  right: 96px;
-  top: 64px;
-  fill: #fff;
-  transform: translateX(260px);
-}
-#amadi.amadi-home .amadi-dg,
-#amadi.amadi-home .amadi-ampm,
-#amadi.amadi-home .amadi-dateline,
-#amadi.amadi-home .amadi-wifi {
-  transform: none;
-}
-#amadi.amadi-intro .amadi-dg { transition: transform 0.9s cubic-bezier(0.34, 1.55, 0.5, 1); }
-#amadi.amadi-intro .amadi-ampm { transition: transform 0.6s cubic-bezier(0.34, 1.8, 0.5, 1) 1.15s; }
-#amadi.amadi-intro .amadi-dateline { transition: transform 1s cubic-bezier(0.2, 1.1, 0.3, 1) 0.95s; }
-#amadi.amadi-intro .amadi-wifi { transition: transform 0.8s cubic-bezier(0.2, 1.1, 0.3, 1) 1.7s; }
-
-/* Room line with a gold rule that draws out. */
-.amadi-room {
-  position: absolute;
-  left: 112px;
-  top: 420px;
-  font-size: 24px;
-  letter-spacing: 3px;
-  color: #f3d9a4;
-  white-space: nowrap;
-  transform: translateX(-600px);
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
-}
-.amadi-rule {
-  display: inline-block;
-  width: 140px;
-  height: 2px;
-  margin-left: 18px;
-  vertical-align: middle;
-  background: #f3d9a4;
-  transform: scaleX(0);
-  transform-origin: 0 50%;
-}
-#amadi.amadi-home .amadi-room,
-#amadi.amadi-home .amadi-rule {
-  transform: none;
-}
-#amadi.amadi-intro .amadi-room { transition: transform 0.9s cubic-bezier(0.2, 1.1, 0.3, 1) 0.85s; }
-#amadi.amadi-intro .amadi-rule { transition: transform 0.9s cubic-bezier(0.16, 1, 0.3, 1) 1.25s; }
-
-/* Greeting and welcome line: placed at their home spot; amadi.js moves and enlarges them to
-   the centre for the welcome (inline transform), and the intro glides them back. */
-.amadi-greet,
-.amadi-welcome {
-  position: absolute;
-  left: 112px;
-  white-space: nowrap;
-  transform-origin: 0 0;
-  font-family: 'Amadi Serif', serif;
-  font-weight: 500;
-  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.4);
-}
-.amadi-greet {
-  top: 470px;
-  font-size: 84px;
-  line-height: 1.3em;
-}
-.amadi-welcome {
-  top: 594px;
-  font-size: 34px;
-  line-height: 1.2;
-  opacity: 0.95;
-}
-#amadi.amadi-intro .amadi-greet {
-  transition: transform 1.6s cubic-bezier(0.45, 0, 0.15, 1);
-  will-change: transform;
-}
-#amadi.amadi-intro .amadi-welcome {
-  transition: transform 1.6s cubic-bezier(0.45, 0, 0.15, 1) 0.06s;
-  will-change: transform;
-}
-/* One masked line: "Dear <name>," and the greeting stacked in the same spot. */
-.amadi-mask {
-  height: 1.3em;
-  padding-right: 0.2em;
-  overflow: hidden;
-  transform-origin: 30% 50%;
-  -webkit-animation: amadi-breathe 4s ease-in-out infinite;
-  animation: amadi-breathe 4s ease-in-out infinite;
-}
-#amadi.amadi-home .amadi-mask {
-  -webkit-animation: none;
-  animation: none;
-}
-@-webkit-keyframes amadi-breathe { 50% { -webkit-transform: scale(1.02); } }
-@keyframes amadi-breathe { 50% { transform: scale(1.02); } }
-.amadi-stack {
-  position: relative;
-  display: inline-block;
-}
-/* The greeting is always the wider line, so it sets the width; "Dear <name>," sits on top. */
-.amadi-dearline,
-.amadi-greetline {
-  white-space: pre;
-}
-.amadi-dearline {
-  position: absolute;
-  left: 0;
-  top: 0;
-}
-.amadi-ca,
-.amadi-cb {
-  display: inline-block;
-}
-.amadi-it {
-  font-style: italic;
-}
-.amadi-cb {
-  transform: translateY(1.3em);
-}
-#amadi.amadi-home .amadi-ca {
-  transform: translateY(-1.3em);
-}
-#amadi.amadi-home .amadi-cb {
-  transform: none;
-}
-#amadi.amadi-intro .amadi-ca { transition: transform 0.5s cubic-bezier(0.55, 0, 0.8, 0.2); }
-#amadi.amadi-intro .amadi-cb { transition: transform 0.75s cubic-bezier(0.2, 0.9, 0.25, 1); }
-
-.amadi-press {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 80px;
-  text-align: center;
-  font-size: 28px;
-  opacity: 0.65;
-  -webkit-animation: amadi-bob 1.6s ease-in-out infinite;
-  animation: amadi-bob 1.6s ease-in-out infinite;
-}
-@-webkit-keyframes amadi-bob { 50% { -webkit-transform: translateY(-10px); } }
-@keyframes amadi-bob { 50% { transform: translateY(-10px); } }
-#amadi.amadi-home .amadi-press {
-  -webkit-animation: none;
-  animation: none;
-  transform: translateY(260px);
-}
-#amadi.amadi-intro .amadi-press {
-  transition: transform 0.45s cubic-bezier(0.5, 0, 0.75, 0);
-}
-
-/* Rotating tip under the greeting. */
-.amadi-ticker {
-  position: absolute;
-  left: 112px;
-  top: 662px;
-  font-size: 28px;
-  white-space: nowrap;
-  transform: translateX(-1300px);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
-}
-#amadi.amadi-home .amadi-ticker {
-  transform: none;
-}
-#amadi.amadi-intro .amadi-ticker {
-  transition: transform 1s cubic-bezier(0.2, 1.15, 0.3, 1) 1.7s;
-}
-.amadi-ticker-text {
-  transition: opacity 0.7s ease-in-out;
-}
-.amadi-ticker-icon {
-  display: inline-block;
-  width: 32px;
-  height: 32px;
-  margin-right: 14px;
-  vertical-align: -6px;
-}
-.amadi-ticker-icon svg {
-  width: 100%;
-  height: 100%;
-  fill: #f3d9a4;
-}
-.amadi-ticker-msg {
-  opacity: 0.92;
-}
-/* Page dots after the tip: the current one bright. */
-.amadi-ticker-dots {
-  margin-left: 22px;
-}
-.amadi-ticker-dots i {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin: 0 5px;
-  vertical-align: middle;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.35);
-  transition: background 0.4s;
-}
-.amadi-ticker-dots i.on {
-  background: #fff;
-}
-
-/* App row. Each tile: a 300x169 face (artwork) and a faint reflection under it. */
-.amadi-dock {
-  position: absolute;
-  left: 116px; /* centred: the row is 4 x 330 + 368 = 1688px wide */
-  top: 762px;
-  width: 1700px;
-  height: 260px;
-  -webkit-perspective: 1200px;
-  perspective: 1200px;
-}
-.amadi-tw,
-.amadi-glow-wrap,
-.amadi-label-wrap {
-  position: absolute;
-  top: 0;
-  transform: translateY(470px) rotateX(40deg) scale(0.85);
-  transform-origin: 50% 100%;
-}
-.amadi-glow-wrap,
-.amadi-label-wrap {
-  left: 0;
-  transform: translateY(470px);
-}
-#amadi.amadi-home .amadi-tw,
-#amadi.amadi-home .amadi-glow-wrap,
-#amadi.amadi-home .amadi-label-wrap {
-  transform: none;
-}
-#amadi.amadi-intro .amadi-tw,
-#amadi.amadi-intro .amadi-glow-wrap,
-#amadi.amadi-intro .amadi-label-wrap {
-  transition: transform 0.8s cubic-bezier(0.34, 1.5, 0.5, 1);
-  will-change: transform;
-}
-#amadi.amadi-intro .amadi-t1,
-#amadi.amadi-intro .amadi-glow-wrap,
-#amadi.amadi-intro .amadi-label-wrap { transition-delay: 1s; }
-#amadi.amadi-intro .amadi-t2 { transition-delay: 1.09s; }
-#amadi.amadi-intro .amadi-t3 { transition-delay: 1.18s; }
-#amadi.amadi-intro .amadi-t4 { transition-delay: 1.27s; }
-#amadi.amadi-intro .amadi-t5 { transition-delay: 1.36s; }
-.amadi-tile {
-  width: 300px;
-  transform-origin: 50% 169px;
-  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.amadi-face {
-  position: relative;
-  width: 300px;
-  height: 169px;
-  border-radius: 16px;
-  overflow: hidden;
-  background: #212121;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.amadi-face img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.amadi-face span {
-  font-size: 30px;
-  font-weight: 500;
-}
-.amadi-tile.amadi-focus .amadi-face {
-  outline: 4px solid #fff;
-  outline-offset: 4px;
-}
-.amadi-rf {
-  width: 300px;
-  height: 60px;
-  margin-top: 8px;
-  border-radius: 16px;
-  overflow: hidden;
-  position: relative;
-  opacity: 0.22;
-  transform: scaleY(-1);
-}
-/* Fades the reflection into the dark bottom of the screen (no CSS masks on old TVs). */
-.amadi-rf::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  background: linear-gradient(rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0));
-}
-.amadi-rf img {
-  display: block;
-  width: 100%;
-  height: 169px;
-  margin-top: -109px;
-  object-fit: cover;
-}
-.amadi-tile.amadi-focus .amadi-rf {
-  opacity: 0;
-}
-.amadi-tile.amadi-missing .amadi-face {
-  opacity: 0.45;
-}
-/* Shine: one glint sweeps across the whole row once, after the tiles land (amadi.js gives
-   each tile's glint a start time so the sweep moves at one speed). */
-.amadi-shine {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 160px;
-  background: linear-gradient(100deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0));
-  transform: translateX(-200px) skewX(-18deg);
-}
-#amadi.amadi-intro .amadi-shine {
-  -webkit-animation: amadi-shine 0.14s linear 1 both;
-  animation: amadi-shine 0.14s linear 1 both;
-}
-@-webkit-keyframes amadi-shine {
-  from { -webkit-transform: translateX(-200px) skewX(-18deg); }
-  to { -webkit-transform: translateX(340px) skewX(-18deg); }
-}
-@keyframes amadi-shine {
-  from { transform: translateX(-200px) skewX(-18deg); }
-  to { transform: translateX(340px) skewX(-18deg); }
-}
-/* Soft glow behind the selected tile (a gradient layer that grows, not an animated shadow). */
-.amadi-glow {
-  position: absolute;
-  left: -40px;
-  top: -78px;
-  width: 448px;
-  height: 287px;
-  border-radius: 60px;
-  background: radial-gradient(closest-side, rgba(243, 217, 164, 0.5), rgba(243, 217, 164, 0));
-  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-#amadi.amadi-home .amadi-glow-wrap {
-  -webkit-animation: amadi-glow 2.4s ease-in-out 2s infinite;
-  animation: amadi-glow 2.4s ease-in-out 2s infinite;
-}
-@-webkit-keyframes amadi-glow { 50% { opacity: 0.55; } }
-@keyframes amadi-glow { 50% { opacity: 0.55; } }
-/* App name under the selected tile. */
-.amadi-label {
-  position: absolute;
-  left: 0;
-  top: 187px;
-  width: 368px;
-  text-align: center;
-  font-size: 28px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
-}
-
-/* Evening reminder card, top right; slides in from off screen. */
-.amadi-card {
-  position: absolute;
-  right: 96px;
-  top: 96px;
-  display: flex;
-  align-items: center;
-  padding: 22px 30px;
-  border-radius: 22px;
-  background: #121718;
-  border: 1px solid rgba(243, 217, 164, 0.4);
-  transform: translateX(900px);
-  transition: transform 0.7s cubic-bezier(0.2, 1, 0.3, 1);
-}
-.amadi-card.amadi-card-on {
-  transform: none;
-}
-.amadi-card-icon {
-  display: inline-block;
-  width: 46px;
-  height: 46px;
-  margin-right: 22px;
-  flex: none;
-}
-.amadi-card-icon svg {
-  width: 100%;
-  height: 100%;
-}
-.amadi-card-title {
-  font-size: 30px;
-  font-weight: 500;
-}
-.amadi-card-sub {
-  margin-top: 6px;
-  font-size: 24px;
-  opacity: 0.85;
-}
-
-/* Staff settings (opened with 2580). */
+.amadi-photos,
+.amadi-veil,
+.amadi-scene,
+.amadi-intro,
+.amadi-off,
 .amadi-settings {
   position: absolute;
-  inset: 0;
-  background: rgba(10, 22, 24, 0.94);
-  padding: 80px 140px;
-  font-size: 36px;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
 }
-.amadi-settings[hidden] {
-  display: none;
+.amadi-sharp {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  transition: opacity 2s ease-in-out;
+}
+
+/* Promo: the poster at rest, the turning shutters, and a dot per promo. */
+.amadi-promo {
+  position: absolute;
+  left: 1300px;
+  top: 54px;
+  width: 540px;
+  height: 960px;
+  border-radius: 30px;
+  overflow: hidden;
+}
+.amadi-promo canvas,
+.amadi-video {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 540px;
+  height: 960px;
+}
+.amadi-video {
+  opacity: 0;
+  background: #000;
+}
+.amadi-shutters {
+  position: absolute;
+  left: 1286px;
+  top: 40px;
+}
+.amadi-dots {
+  position: absolute;
+  left: 1300px;
+  top: 1040px;
+  width: 540px;
+  height: 10px;
+  line-height: 0;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.amadi-dots i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin: 0 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.5);
+}
+.amadi-dots i.on {
+  width: 30px;
+  background: #ffc225;
+}
+
+/* Message cards, and a plain line for staff and guests. */
+.amadi-card {
+  position: absolute;
+  opacity: 0;
+}
+.amadi-card canvas {
+  display: block;
+}
+.amadi-say {
+  position: absolute;
+  left: 260px;
+  bottom: 40px;
+  width: 1400px;
+  padding: 22px 30px;
+  border-radius: 16px;
+  background: #121718;
+  font-size: 30px;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.amadi-say.amadi-on {
+  opacity: 1;
+}
+
+/* "This TV will turn off", on a black screen. */
+.amadi-off {
+  background: #000;
+}
+.amadi-off-card {
+  position: absolute;
+  left: 640px;
+  top: 430px;
+  width: 640px;
+  height: 220px;
+  border-radius: 30px;
+  border: 2px solid rgba(243, 217, 164, 0.4);
+  background: #121718;
+  overflow: hidden;
+}
+.amadi-off-card canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.amadi-off-text {
+  position: absolute;
+  left: 210px;
+  top: 36px;
+}
+.amadi-off-title {
+  font-family: 'Amadi Serif', serif;
+  font-size: 42px;
+  line-height: 50px;
+  white-space: nowrap;
+}
+.amadi-off-title b {
+  font-weight: 400;
+  color: #ffc225;
+}
+.amadi-off-line {
+  margin-top: 10px;
+  font-size: 26px;
+  line-height: 35px;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* Staff menu (580 or 2580). */
+.amadi-settings {
+  background: rgba(10, 22, 24, 0.99);
+  padding: 44px 140px;
+  font-size: 31px;
 }
 .amadi-settings h1 {
   font-family: 'Amadi Serif', serif;
-  font-weight: 500;
-  font-size: 60px;
-  margin: 0 0 30px;
+  font-weight: 400;
+  font-size: 50px;
+  margin: 0 0 18px;
 }
 .amadi-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 18px 26px;
+  height: 66px;
+  padding: 0 26px;
   border-radius: 14px;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
   border: 3px solid transparent;
 }
 .amadi-row .amadi-value {
@@ -582,9 +229,20 @@
   border-color: rgba(255, 255, 255, 0.85);
 }
 .amadi-hint {
-  margin-top: 26px;
-  font-size: 28px;
-  opacity: 0.7;
+  margin: 14px 28px 0;
+  font-size: 25px;
+  color: #ffc225;
+}
+.amadi-facts {
+  margin: 12px 28px 0;
+  font-size: 23px;
+  line-height: 32px;
+  opacity: 0.8;
+}
+.amadi-facts b {
+  display: inline-block;
+  width: 190px;
+  font-weight: 500;
 }
 
 /* "Opening <app>" notice shown for 5 seconds before an app starts. */

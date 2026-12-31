@@ -357,6 +357,9 @@ def main(argv=None, ask=input, write=print, connect=None, secret=getpass.getpass
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors='backslashreplace')
     raw_args = list(sys.argv[1:] if argv is None else argv)
+    if raw_args[:1] == ['quick']:
+        from .amadi_quick import main as quick
+        return quick(raw_args[1:])
     if raw_args == ['--check-runtime']:
         from .runtime_check import check_runtime
         check_runtime()

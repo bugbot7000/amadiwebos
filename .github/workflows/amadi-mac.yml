@@ -1,9 +1,12 @@
 name: Amadi webOS installer (cytv)
 # Builds the Clean Your TV terminal installer (cytv, with the Amadi launcher inside) from the
 # amadi branch and publishes it as GitHub release "amadi-cli-N" (cytv-amadi-macos.zip).
+# It runs only when .github/amadi-full-build changes (add a line there): needed for new TVs
+# and for Home Helper or upstream changes. Home screen changes use amadi-home.yml (fast).
 on:
   push:
     branches: [amadi]
+    paths: ['.github/amadi-full-build']
   workflow_dispatch:
 permissions:
   contents: write

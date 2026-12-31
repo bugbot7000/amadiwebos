@@ -33,7 +33,11 @@ def renewal_service_assets(root):
 
     files = inject({}, root=root)
     files.update({name: (root / 'native/app' / name).read_bytes()
-                  for name in ('state-permissions.js', 'contract-events.js')})
+                  for name in ('state-permissions.js', 'contract-events.js', 'websocket.js')})
+    # Amadi: amadi.js talks to the TV over the same WebSocket client as the Helper.
+    vendor = root / 'native/app/vendor'
+    files.update({'vendor/' + path.relative_to(vendor).as_posix(): path.read_bytes()
+                  for path in sorted(vendor.rglob('*')) if path.is_file()})
     return files
 
 

@@ -563,3 +563,16 @@ require('./weather')(service, {
   appId: 'com.gathin.tvhome',
   hold: themeReceiver.activityHold(service, 'weatherForecast')
 });
+// Amadi: promos, volume, turning off and messages for the Amadi home screen.
+try {
+  require('./amadi')(service, {
+    dir: dir,
+    authorized: function (message) {
+      return authorizedCaller(message, 'com.gathin.tvhome');
+    },
+    hold: themeReceiver.activityHold(service, 'amadiHome')
+  });
+} catch (error) {
+  // The Home Helper must keep working even if this part can't start.
+  console.error('amadi', error && error.message);
+}
