@@ -11,7 +11,7 @@
   var doc = root.document,
     S = root.AmadiScene;
   // Shown in the staff menu. The number is that of the installer release (amadi-cli-N).
-  var BUILD = '42 (same as Android 134)';
+  var BUILD = '43 (same as Android 134)';
 
   // ---------------------------------------------------------------- settings
   var DEFAULTS = {

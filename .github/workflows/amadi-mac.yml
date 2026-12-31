@@ -1,6 +1,7 @@
 name: Amadi webOS installer (cytv)
 # Builds the Clean Your TV terminal installer (cytv, with the Amadi launcher inside) from the
 # amadi branch and publishes it as GitHub release "amadi-cli-N" (cytv-amadi-macos.zip).
+# It is put together on Linux (scripts/amadi-mac-kit.py), so it never waits for a free Mac.
 # It runs only when .github/amadi-full-build changes (add a line there): needed for new TVs
 # and for Home Helper or upstream changes. Home screen changes use amadi-home.yml (fast).
 on:
@@ -15,14 +16,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Apple Silicon build: the kit runs on an Apple Silicon Mac (no Rosetta needed).
-          - os: macos-15
-            arch: arm64
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,7 +25,6 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -39,63 +33,22 @@ jobs:
             cytv/build-requirements.txt
             cytv/requirements.txt
             scripts/build-requirements.txt
-      - run: python -m pip install -r cytv/build-requirements.txt
-      # Speed: keep the downloaded Chinese fonts and Zig's compile cache between builds.
-      # Both are checked by content (font checksums; Zig hashes its inputs), so a stale
-      # cache can never change what gets built, only how long it takes.
-      - uses: actions/cache@v4
-        with:
-          path: build/chinese-font-cache
-          key: fonts-${{ hashFiles('scripts/chinese_fonts.py') }}
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund &
+          python -m pip install -q -r cytv/build-requirements.txt uv
+          wait $!
+      # Both caches are checked by content, so they only change how long a build takes.
       - uses: actions/cache@v4
         with:
           path: |
+            build/chinese-font-cache
             build/cytv/zig-global-cache
             build/cytv/zig-cache
-          key: zig-0.14.1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: zig-0.14.1-${{ runner.os }}-${{ runner.arch }}-
-      # Speed: the TV files (home screen, Home Helper, etc.) build byte-for-byte the same from
-      # the same sources, so reuse them when nothing they're built from has changed. The key
-      # covers every file in the repo except the installer's own Python code (cytv/*.py) and
-      # the build setup (.github), keeping the four installer files the TV-file build does use.
-      - name: TV files key
-        id: tvkey
-        run: |
-          key=$( (git ls-files -s | grep -v -E $'\t(cytv/[^/]*\\.py|\\.github/.*|scripts/amadi-build-host\\.py)$'; \
-                  git ls-files -s cytv/__init__.py cytv/package.py cytv/tv_sources.py cytv/translations.py; \
-                  python --version; node --version) | shasum -a 256 | cut -c1-40)
-          echo "key=tvfiles-${{ runner.os }}-${{ runner.arch }}-$key" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        id: tvfiles
-        with:
-          path: build/cytv/payload
-          key: ${{ steps.tvkey.outputs.key }}
-      # Terminal installer only (cytv); used by the "Amadi TV Kit - webOS" setup command.
-      - if: steps.tvfiles.outputs.cache-hit != 'true'
-        run: python scripts/build-cytv.py < /dev/null
-      - if: steps.tvfiles.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: build/cytv/payload
-          key: ${{ steps.tvkey.outputs.key }}
-      - name: Build installer around the reused TV files
-        id: reuse
-        if: steps.tvfiles.outputs.cache-hit == 'true'
-        continue-on-error: true
-        timeout-minutes: 8
-        env:
-          PYTHONUNBUFFERED: '1'
-        run: python scripts/amadi-build-host.py < /dev/null
-      # Safety net: if reusing failed for any reason, build everything the normal way.
-      - if: steps.tvfiles.outputs.cache-hit == 'true' && steps.reuse.outcome != 'success'
-        run: rm -rf build/cytv/payload dist && python scripts/build-cytv.py < /dev/null
-      - name: Package
-        run: |
-          cd dist
-          ./cytv --version
-          zip -q cytv-amadi-macos.zip cytv
-          ls -la
-      # Speed: publish straight from this machine (no second machine, no artifact hand-off).
+          key: amadi-linux-${{ hashFiles('scripts/chinese_fonts.py', 'native/**') }}
+      - run: python scripts/build-cytv.py --payload-only < /dev/null
+      # The same installer for Linux is started first, to check the app, its libraries and TV files.
+      - run: python scripts/amadi-mac-kit.py --target linux
+      - run: python scripts/amadi-mac-kit.py
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,4 +56,4 @@ jobs:
           gh release create "amadi-cli-${GITHUB_RUN_NUMBER}" dist/cytv-amadi-macos.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Amadi webOS installer ${GITHUB_RUN_NUMBER}" \
-            --notes "Built from ${GITHUB_SHA} on the amadi branch. Terminal installer for Mac: cytv-amadi-macos.zip (Apple Silicon build). Used by the Amadi TV Kit - webOS."
+            --notes "Built from ${GITHUB_SHA} on the amadi branch. Terminal installer for Mac: cytv-amadi-macos.zip (Apple Silicon). Used by the Amadi TV Kit - webOS."
