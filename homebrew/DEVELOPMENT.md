@@ -18,17 +18,78 @@ licenses are bundled with that archive, and Noto fonts carry OFL files. Project
 source is [MIT licensed](../LICENSE); see [third-party notices](../THIRD_PARTY_NOTICES.md)
 and the pinned [runtime source contract](../cytv/python_runtime.py).
 
+Run `npm ci` with Node 22 before building either standalone Setup. The
+`click.cytv.installer` and `click.cytv.setup` targets require the locked
+`@webos-tools/cli` and run its `ares-package --no-minify` command. The TV
+scripts have already passed compilation. A missing or failed CLI stops the build.
+
+Run `npm run audit:build` to check both dependency graphs. npm installs the
+pinned pnpm tool. For each Setup build it materializes LG CLI 3.2.6 from
+`homebrew/ares-cli/pnpm-lock.yaml` in a temporary directory with lifecycle
+scripts disabled. The first run needs registry access or a populated pnpm
+store. npm alone restores LG's nested shrinkwrap even with overrides. Keep
+the separate lock and audit it whenever changing build dependencies.
+
+Root Setup intentionally leaves `requiredACG` unset. The warning from LG's
+packager remains visible. On the C3 with Homebrew Channel 0.8.0, declaring
+only `application.launcher` denied the Setup bridge call. SDK defaults
+allowed the installation. Do not substitute an empty list. A future explicit
+list needs documented Homebrew service support and device checks for access,
+installation and Home Chooser launch. No-root retains its explicit list.
+
+LG's CLI excludes nested IPKs and interprets nested `services.json` files
+as services of the enclosing application. The Root build stages those offline
+assets with a temporary `.bin` suffix. After packaging, `homebrew/ares.py`
+reads the CLI archive, restores only the mapped names and compares every file
+against the input. It checks generated package metadata before restoring
+canonical JSON and the empty Root service list. Missing, changed, duplicate
+or unexpected files fail the build.
+
+The raw CLI archive varies by host and time. Before calculating hashes, the
+build normalizes tar order, timestamps, owners, modes and compression, and
+sets `Installed-Size` to the sum of file bytes without filesystem directory
+overhead. Other control fields come from LG, including the literal `x.y.x`
+packager marker emitted by CLI 3.2.6. Use the lockfile for the CLI version.
+Compare the final IPKs from two separate output directories by SHA-256.
+
+Keep the original desktop tiles and historical package controls unchanged.
+For a new release, check both final Setup IPKs with `webosbrew-ipk-verify`
+and record fresh approval for their hashes before publication.
+
 For fresh setup the bootstrap runs the shared Root capability classifier in a
 private snapshot. The supported local Root backend is system-profile. A
 supported desktop-only Root backend leads to a desktop handoff. A typed
 Root incompatibility invokes the No-root preflight. The pinned offline
 payload includes both Home resolutions, Home Helper and the Ambient
-companion. First pairing requires webOS approval and uses one bounded
-connection to the TV's own address on port 3001.
+companion. Fresh Homebrew fallback uses a local catalog during setup. The
+Helper configuration contains a local-v1 provider marker. Standalone No-root
+still uses SSAP with webOS approval.
+
+The single-tile supervisor checks the Helper identity and matching completed
+setup receipts before serving five fixed reads for applications, inputs,
+foreground, window layout and power. Loss of the service must not initiate
+pairing. The local adapter cannot send media pause commands.
+
+For private C3 testing, pass `--qa-local-c3` when assembling the offline
+payload. This permits testing the fallback on OLED55C3RLA with a supported
+system-profile backend. It retains installation ownership checks. Start from
+a clean product state with LG Home selected. Check the QA heading, confirmation
+without pairing, app icons and inputs, foreground and power transitions,
+restart and removal. Never publish this build. Test ordinary admission
+separately on the normal package.
+
+The inspection UI polls a per-request, temporary progress marker. Its size
+reports only the number of consecutive successful checks. The installer
+removes the empty or zero-filled marker when inspection finishes. Missing
+progress never authorizes setup. Only the final response can offer Install.
+
+When a desktop Root cleanup follows an older Homebrew No-root removal,
+verify the historical removal and recheck the current clean handoff against
+the reviewed candidate before archiving the previous operation.
 
 The private No-root setup receipt binds the accepted package selection and
-original operation. The installer keeps the credentials within the normal
-Helper configuration and observer flow. Before reporting completion it
+original operation. The installer verifies the provider marker through the
+normal Helper configuration flow. Before reporting completion it
 checks package and configuration readback and verifies the System Updater
 setup. Home routing, standby and cold boot require device evidence.
 [Edition selection](../docs/superpowers/specs/2026-11-26-homebrew-edition-selection.md)
@@ -84,12 +145,12 @@ current routing separately. Restore or removal revokes the setup approval.
 Verify this path, interruption and recovery on the selected physical artifact
 before recording acceptance. [Private files and operations](../docs/development/HOMEBREW-INSTALL-ACCEPTANCE.md#review-inventory-persistent-files-permissions-and-endpoints)
 
-`cytv.yml` has an optional `homebrew_candidate` manual input. Its `homebrew` job
-also runs with normal candidate installer builds; it uses no signing secret and
-uploads only a `homebrew-candidate` CI artifact. Its failure is optional unless
-acceptance selects the current frozen project release; selected promotion requires
-both the successful workflow and a successful Homebrew job. Stale approval records
-for unrelated release tags keep the build optional. It defaults to installer **0.0.0**,
+The [Homebrew job](../.github/workflows/cytv.yml) runs for preliminary
+installer builds or an explicit `homebrew_candidate` request. Full candidate
+builds skip it by default unless the approval selects the current release.
+The job uses no signing secret and uploads only a `homebrew-candidate` CI
+artifact. Promotion requires both the workflow and the Homebrew job to succeed.
+The build defaults to installer **0.0.0**,
 which is a development version and cannot be promoted. Candidate URL strings in
 its manifest reserve an intended immutable release path; no reachability is
 claimed. CI build success is not hardware acceptance.
@@ -99,7 +160,7 @@ Generate metadata only after the final IPK exists:
 ```sh
 python3 scripts/homebrew-manifest.py --ipk /absolute/path/installer.ipk \
   --ipk-url https://github.com/Razdva122/clean-your-tv-lg-webos/releases/download/vX.Y.Z/io.github.razdva122.cytvinstaller_A.B.C_all.ipk \
-  --icon-url https://raw.githubusercontent.com/Razdva122/clean-your-tv-lg-webos/COMMIT/assets/icons/installer-256.png \
+  --icon-url https://raw.githubusercontent.com/Razdva122/clean-your-tv-lg-webos/COMMIT/assets/icons/setup-root.png \
   --output /absolute/path/homebrew-manifest.json
 ```
 
@@ -114,7 +175,7 @@ or baseline cache member. Its other members retain a 16 MiB limit.
 
 ## Acceptance and existing release gate
 
-There is deliberately **no `homebrew/release.json`** in this candidate. Without it,
+The [release approval](release.json) selects the clean C3 installation scope only. Without a matching approval,
 assembly ignores Homebrew CI artifacts and includes no installer, catalog
 manifest or feed in the public asset list. Do not create that file until real
 human and TV acceptance has been recorded. At freeze record the installer version
@@ -201,3 +262,29 @@ alone does not replace retained private product code. Fresh setup can authorize
 the separate activation attempt together with installation. Maintenance also
 offers explicit activation and Restore. See the
 [candidate authority and acceptance record](../docs/development/HOMEBREW-INSTALL-ACCEPTANCE.md#cold-boot-data-authority-correction).
+
+### Match the desktop generation during release assembly
+
+The ordinary desktop release uses visible Home and Helper packages. Root Setup
+includes a local No-root fallback with hidden generation-two packages. Comparing
+that fallback with the visible desktop fails for Helper and both Home resolutions.
+Do not replace the ordinary desktop or its update feeds to resolve this difference.
+
+When Homebrew approval selects this release, the macOS ARM64 job builds the
+single-tile desktop payload after uploading the regular desktop. The existing
+release workflow downloads `cytv-homebrew-desktop-reference` from the same
+trusted run. This internal artifact is not a public installer. Assembly verifies
+its inventory, component versions and edition-bound tiles. It compares all
+fallback files and the Root, Root Updater and System Updater packages byte for
+byte with the independent Linux Homebrew build. Screensaver, both Ribbon files
+and the fallback image must also match the ordinary desktop. Missing or different
+inputs stop assembly before copying the installer or manifest. Public release
+checksums, exact-package acceptance and the separate Pages approval still apply.
+
+For a distribution-only patch, an optional `root_baseline` in the selected
+approval identifies the original offline rollback set. The v1.38.1 package
+retains the single-tile v1.38.0 source baseline used on C3. This is separate
+from the public installer URL. The build regenerates the baseline from the
+current components and requires the exact original manifest hash, including
+the component hashes. Any changed component requires a new baseline and
+review. The complete IPK and public manifest are still pinned independently.

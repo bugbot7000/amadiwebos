@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('launcher/helper-control.js', 'utf8');
-function panel(transportError = false) {
+function panel(transportError = false, twoPackage = false) {
   const elements = [],
     calls = [],
     timers = new Map(),
@@ -43,6 +43,7 @@ function panel(transportError = false) {
     }
   };
   const window = {
+    CYTVTwoPackage: twoPackage,
     PalmSystem: { launchParams: JSON.stringify({ showHelper: true }) },
     HomeI18n: {
       ready: (callback) => callback(),
@@ -61,12 +62,13 @@ function panel(transportError = false) {
   vm.runInNewContext(source, {
     window,
     document,
-    setTimeout(fn) {
+    setTimeout(fn, delay) {
       const id = ++timer;
       timers.set(id, () => {
         timers.delete(id);
         fn();
       });
+      timers.get(id).delay = delay;
       return id;
     },
     clearTimeout(id) {
@@ -301,6 +303,18 @@ assert.equal(
   5,
   'diagnostics stay read-only during manual start'
 );
+for (const enabled of [false, true]) {
+  const unavailable = panel();
+  unavailable.respond(0, { returnValue: true, blocked: false, running: null });
+  unavailable.respond(1, { returnValue: true, enabled });
+  assert.equal(unavailable.snapshot().helper_status.running, null);
+  assert.equal(unavailable.snapshot().home_status.enabled, enabled);
+  assert.equal(
+    unavailable.buttons[2].hidden,
+    true,
+    'a verified Home broker needs no Start'
+  );
+}
 for (const running of [true, false, null]) {
   const started = panel();
   started.respond(0, { returnValue: true, blocked: true, running: false });
@@ -516,8 +530,8 @@ for (const label of [
 ])
   assert.equal(
     catalogs.filter((locale) => Object.hasOwn(locale, label)).length,
-    14,
-    'reuse all fourteen locale strings'
+    15,
+    'reuse all fifteen locale strings'
   );
 
 // A delayed status reply must not steal focus from read-only diagnostics.
@@ -682,7 +696,7 @@ if (process.argv.includes('--browser'))
             width +
             'x' +
             height +
-            ', all fourteen locales'
+            ', all fifteen locales'
         );
       }
     } finally {
@@ -692,3 +706,156 @@ if (process.argv.includes('--browser'))
     console.error(error);
     process.exitCode = 1;
   });
+{
+  const ui = panel();
+  assert.equal(ui.snapshot().home_focus, undefined);
+  const history = [
+    'launch visible inactive unfocused',
+    'shown visible active focused'
+  ];
+  ui.window.NoRootHomeWindow = { focusHistory: () => history };
+  assert.deepEqual(view(ui).home_focus, history);
+}
+
+for (const exist of [true, false]) {
+  const h = panel(false, true);
+  h.respond(0, { returnValue: false });
+  h.respond(1, { returnValue: false });
+  assert.match(h.calls[2].uri, /getAppLoadStatus$/);
+  h.respond(2, { returnValue: true, exist });
+  assert.equal(h.buttons[2].hidden, !exist);
+  if (!exist) assert.match(h.status.textContent, /Homebrew Channel/);
+  else {
+    assert.equal(h.buttons[2].textContent, 'Pair with LG');
+    h.buttons[2].click();
+    assert.equal(h.calls[3].params.id, 'com.local.nativehome');
+    assert.equal(h.calls[3].params.params.nativeHomePairingScreen, true);
+    assert.equal(h.calls[3].params.params.nativeHomeStart, undefined);
+  }
+}
+
+// The first screensaver read owns the real Home channel for up to five
+// seconds when no paired controller is listening. Substitute only storage/time.
+const coldDeadline = setTimeout(
+  () => assert.fail('cold broker replay did not settle'),
+  5000
+);
+(async () => {
+  const fixture = require('./storage-fixture.cjs');
+  const broker = fixture.load(
+    require.resolve('../renewal-service/home-control.js'),
+    fixture.create({
+      writeFileSync() {},
+      readFileSync() {
+        throw Object.assign(Error(), { code: 'ENOENT' });
+      }
+    })
+  );
+  let now = 0,
+    tick;
+  const read = broker({}, 'fixture', {
+    now: () => now,
+    monotonic: () => now,
+    later: (fn) => {
+      tick = fn;
+    }
+  });
+  const startup = read('screensaverStatus', {});
+  const cold = panel(false, true);
+  for (let i = 0; i < 5; i++) {
+    cold.respond(i * 2, { returnValue: true, running: false, blocked: false });
+    const result = read('homeStatus', {});
+    if (i === 4) {
+      now += 5100;
+      tick();
+    }
+    cold.respond(i * 2 + 1, await result);
+    if (i === 4) break;
+    assert.equal(cold.buttons[2].hidden, true);
+    const retry = [...cold.timers.values()][0];
+    assert(retry, 'cold Helper must retry beyond the initial broker deadline');
+    now += retry.delay;
+    tick();
+    if (i === 3) {
+      assert(now > 5000 && now < 7000);
+      await startup;
+    }
+    retry();
+  }
+  assert.match(cold.calls[10].uri, /getAppLoadStatus$/);
+  cold.respond(10, { returnValue: true, exist: true });
+  assert.equal(cold.buttons[2].textContent, 'Pair with LG');
+  assert.equal(cold.buttons[2].hidden, false);
+  assert.equal(cold.timers.size, 0);
+  assert(
+    cold.calls.every((c) =>
+      /\/(status|homeStatus|getAppLoadStatus)$/.test(c.uri)
+    )
+  );
+  console.log('PASS cold Helper status recovers without automatic pairing');
+})()
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(() => clearTimeout(coldDeadline));
+
+for (const action of ['busy', 'close', 'reopen']) {
+  const cold = panel(false, true);
+  for (let i = 0; i < 5; i++) {
+    cold.respond(i * 2, { returnValue: true, running: null });
+    cold.respond(i * 2 + 1, {
+      returnValue: false,
+      diagnostic: { component: 'home', operation: 'wait', code: 'BUSY' }
+    });
+    if (i === 4) break;
+    const retry = [...cold.timers.values()][0];
+    assert(retry, 'the last delayed status read is still pending');
+    if (i === 3 && action !== 'busy') {
+      if (action === 'close') cold.key(461);
+      else cold.window.HomeHelper.open();
+      const count = cold.calls.length;
+      retry();
+      assert.equal(
+        cold.calls.length,
+        count,
+        'stale retries must not query a new panel'
+      );
+      break;
+    }
+    retry();
+  }
+  if (action === 'busy') {
+    assert.equal(cold.status.textContent, 'Status is unavailable.');
+    assert.equal(cold.timers.size, 0);
+    assert.equal(cold.buttons[2].hidden, true);
+    assert.equal(cold.calls.length, 10);
+  }
+}
+
+for (const recover of [true, false]) {
+  const ui = panel(false, true);
+  for (let i = 0; i < 4; i++) {
+    ui.respond(2 * i, { returnValue: true, running: true });
+    ui.respond(
+      2 * i + 1,
+      recover && i === 3
+        ? { returnValue: true, enabled: true }
+        : {
+            returnValue: false,
+            diagnostic: { component: 'home', operation: 'wait', code: 'BUSY' }
+          }
+    );
+    if (i < 3) {
+      assert.equal(
+        ui.timers.size,
+        1,
+        'paired Helper retries transient contention'
+      );
+      [...ui.timers.values()][0]();
+    }
+  }
+  assert.equal(ui.timers.size, 0);
+  assert.equal(ui.buttons[1].disabled, !recover);
+  assert.equal(ui.calls.length, 8);
+}

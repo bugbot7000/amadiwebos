@@ -45,6 +45,7 @@ class CIScope(unittest.TestCase):
         scope = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(scope)
         for path, expected in (
+            ('scripts/support_review.py', {'setup'}),
             ('cytv/operations.py', {'installer', 'android', 'setup'}),
             ('launcher/style.css', {'ui', 'preview'}),
             ('native/prototype/filter.c', {'tv', 'installer', 'setup'}),
@@ -253,6 +254,8 @@ class CIScope(unittest.TestCase):
                 ('native/service/app-inventory.js', 'false',
                  {'any', 'runtime', 'macos', 'tv_runtime', 'installer', 'setup'}),
                 ('release-plan.json', 'false', {'any', 'setup'}),
+                ('tests/setup/test_reviewed_feedback.py', 'false', {'any', 'setup', 'macos'}),
+                ('tests/updates/sample.cjs', 'false', {'any', 'runtime', 'tv', 'setup', 'browser_core'}),
                 ('launcher/style.css', 'false', {'any', 'runtime', 'ui', 'preview', 'browser_core'}),
                 ('android/app/build.gradle', 'false', {'any', 'runtime', 'android'}),
                 ('android/app/src/main/java/com/cleanyourtv/android/MainActivity.kt', 'false',
@@ -275,7 +278,7 @@ class CIScope(unittest.TestCase):
                 ('shared.json', 'false', {'any', 'runtime', 'macos', 'ui', 'tv',
                                         'tv_runtime', 'installer', 'android', 'setup', 'preview', 'browser_core'}),
                 ('native/service/app-inventory.js', 'true',
-                 {'any', 'runtime', 'macos', 'ui', 'tv', 'tv_runtime',
+                 {'any', 'runtime', 'ui', 'tv', 'tv_runtime',
                   'installer', 'android', 'setup', 'preview', 'browser_core'}),
             ):
                 output.write_text('')
@@ -286,8 +289,11 @@ class CIScope(unittest.TestCase):
                         scope['main']()
                 result = dict(line.split('=') for line in output.read_text().splitlines())
                 self.assertEqual({name for name, value in result.items() if value == 'true'}, enabled)
-                expected_os = ['ubuntu-latest', 'macos-latest'] if 'macos' in enabled else ['ubuntu-latest']
-                self.assertEqual(json.loads(result['runtime_os']), expected_os)
+                matrix = json.loads(result['runtime_matrix'])
+                expected = [{'os': 'ubuntu-latest', 'shard': i} for i in range(1, 5)]
+                if 'macos' in enabled:
+                    expected.append({'os': 'macos-latest', 'shard': 1})
+                self.assertEqual(matrix, expected)
 
     def test_windows_fixture_pr_routing(self):
         import runpy
@@ -311,23 +317,26 @@ class CIScope(unittest.TestCase):
                          'cytv/helper_startup.py', 'tests/cytv/test_helper_startup.py',
                          'cytv/operations.py', 'cytv/package.py', 'cytv/root_staging.py',
                          'cytv/state.py', 'cytv/storage.py', 'cytv/system_bootstrap.py',
+                         'cytv/transport.py', 'cytv/power_off.py',
+                         'tests/cytv/test_transport.py', 'tests/cytv/test_power_off.py',
                          'cytv/system_updater_remove.py', 'tests/cytv/test_system_updates.py',
-                         'cytv/gen2_pc_device.py', 'cytv/gen2_pc_migration.py',
-                         'cytv/gen2_pc_reboot.py', 'cytv/gen2_pc_tile.py',
                          'cytv/no_root_observer.py', 'cytv/root_no_root_handoff.py',
-                         'tests/cytv/test_gen2_pc_device.py',
                          '.github/workflows/cytv-runtime.yml'):
                 with self.subTest(path=path):
                     result = route(path)
                     self.assertEqual(result.get('windows_fixtures'), 'true')
                     self.assertEqual(result['installers'], 'false')
             for path in ('launcher/style.css', 'native/contracts/boot-proof.js',
-                         'cytv/discovery.py', 'tests/cytv/test_transport.py',
+                         'cytv/discovery.py',
                          'tests/cytv/test_no_root_integration.py', 'docs/development/README.md'):
                 with self.subTest(path=path):
                     result = route(path)
                     self.assertEqual(result.get('windows_fixtures'), 'false')
                     self.assertEqual(result['installers'], 'false')
+            workflow = (ROOT / '.github/workflows/cytv-runtime.yml').read_text()
+            fixtures = workflow.split('  windows-fixtures:', 1)[1].split('  runtime:', 1)[0]
+            for module in ('test_transport', 'test_power_off'):
+                self.assertIn(module, fixtures.split())
             event['pull_request']['base']['ref'] = 'main'
             event['pull_request']['head']['ref'] = 'release/next'
             self.assertEqual(route('cytv/gui.py').get('windows_fixtures'), 'false')
@@ -434,9 +443,8 @@ class CIScope(unittest.TestCase):
             (['cytv/desktop.py'], {'installer'}),
             (['android/app/src/main/AndroidManifest.xml'], {'android'}),
             (['preview/settings.html'], {'preview'}),
-            (['website/src/lib/locales.json'], {'preview'}),
+            (['scripts/legacy-pages.py'], {'setup'}),
             (['homebrew/app/report-format.js'], {'installer', 'tv', 'setup', 'preview'}),
-            (['website/README.md'], {'preview'}),
             (['docs/i18n/de.md'], {'preview'}),
             (['docs/launcher-classic.jpg'], {'preview'}),
             (['docs/launcher-liquid-glass.jpg'], {'preview'}),

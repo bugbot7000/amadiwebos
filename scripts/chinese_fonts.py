@@ -11,6 +11,8 @@ import stat
 import struct
 import subprocess
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import unicodedata
 
@@ -97,7 +99,7 @@ def _catalogs(root):
         from scripts.home_assets import LAUNCHER_FILES, ROOT_UI_FILES
         snapshot = {
             'launcher': LAUNCHER_FILES,
-            'root-edition/ui': ROOT_UI_FILES,
+            'root-edition/ui': (*ROOT_UI_FILES, 'chooser-catalog.js'),
             'homebrew/app': ('appinfo.json', 'index.html', 'tile-config.js', 'tile.js', 'tile-launch.js',
                              'recovery.html', 'tile-recovery.js', 'setup.html', 'app.js', 'bridge.js',
                              'style.css', 'i18n.js', 'diagnostics.js', 'diagnostic-locales.js',
@@ -254,7 +256,17 @@ def source_font(script, cache):
     else:
         url = (f'https://raw.githubusercontent.com/google/fonts/{REVISION}/ofl/'
                f'notosans{script.lower()}/NotoSans{script}%5Bwght%5D.ttf')
-        with urllib.request.urlopen(url, timeout=90) as reply:
+        retries = 2 if os.environ.get('CYTV_FONT_RETRY_503') == '1' else 0
+        for attempt in range(retries + 1):
+            try:
+                reply = urllib.request.urlopen(url, timeout=90)
+                break
+            except urllib.error.HTTPError as error:
+                if error.code != 503 or attempt == retries or error.geturl() != url:
+                    raise
+                error.close()
+                time.sleep(2 ** attempt)
+        with reply:
             if reply.geturl() != url:
                 raise ValueError('Unexpected Chinese font source redirect')
             raw = reply.read(spec['size']+1)

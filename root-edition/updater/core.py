@@ -153,7 +153,13 @@ class Manager:
                   'oldRoute': None, 'rollbackAttempted': False,
                   'installEvidence': {'submitted': None, 'terminal': None},
                   'rollbackEvidence': {'submitted': None, 'terminal': None}}
-            return self._save(tx)
+            saved = self._save(tx)
+            if current:
+                try:
+                    self.store.retire_profile(current, saved)
+                except (OSError, ValueError):
+                    pass  # The new transaction is already durable.
+            return saved
 
     @staticmethod
     def _success(evidence):
@@ -299,6 +305,11 @@ class Manager:
                 durable = self._load()
                 if (durable['phase'] in {'awaiting-launch', 'verifying'}
                         and self._success(durable['installEvidence']) and not durable['rollbackAttempted']):
+                    # A later rollback error replaces 'error'. Retain the candidate
+                    # status rejection separately, without LS2 text or identifiers.
+                    reason = getattr(error, 'registration_rejection', None)
+                    if reason in ('busy', 'negative-reply', 'permission-denied', 'service-missing', 'method-missing'):
+                        durable['candidateStatusFailure'] = {'phase': durable['phase'], 'reason': reason}
                     return self._save(durable, 'rolling-back', error)
                 if (durable['phase'] in {'preparing', 'downloading', 'backed-up', 'restoring-route'}
                         and durable['installEvidence']['submitted'] is None):

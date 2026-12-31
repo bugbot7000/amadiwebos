@@ -15,6 +15,66 @@ from homebrew.component_catalog import desktop_entries, write_catalog
 
 class InstallerPackageTests(unittest.TestCase):
     def raw(self,files):return build.installer_ipk('0.0.0',files)
+
+    def test_setup_packager_control(self):
+        for app in ('click.cytv.installer', 'click.cytv.setup'):
+            with self.subTest(app=app):
+                prefix = f'usr/palm/applications/{app}/'
+                info = dict(id=app, version='1.2.3', title='Setup', type='web',
+                            main='index.html', icon='icon.png', vendor='CYTV', requiredACG=[])
+                files = {
+                    prefix + 'appinfo.json': json.dumps(info).encode(),
+                    prefix + 'icon.png': (Path(__file__).resolve().parents[2] / 'assets/icons/setup-root.png').read_bytes(),
+                    prefix + 'index.html': b'<script src="test.js"></script>',
+                    prefix + 'test.js': b'// Preserve exact JS bytes\nwindow.test = true;\n',
+                    f'usr/palm/packages/{app}/packageinfo.json':
+                        json.dumps(dict(id=app, version='1.2.3', app=app)).encode(),
+                }
+                if app == 'click.cytv.installer':
+                    files[prefix + 'payload/bundle/services.json'] = b'{"id":"other.service"}'
+                    files[prefix + 'payload/bundle/offline.ipk'] = b'opaque'
+                raw = build.installer_ipk('1.2.3', files, app_id=app)
+                self.assertEqual(raw, build.installer_ipk('1.2.3', dict(reversed(files.items())), app_id=app))
+                self.assertEqual(package.data_files(raw), files)
+                lines = build.ipk_control_lines(raw)
+                for field in (f'Installed-Size: {sum(map(len, files.values()))}',
+                              'webOS-Package-Format-Version: 2', 'Section: misc', 'Priority: optional'):
+                    self.assertEqual(lines.count(field), 1, field)
+                self.assertEqual(sum(line.startswith('webOS-Packager-Version: ') for line in lines), 1)
+                self.assertFalse(any(line.startswith('X-CYTV-Packager:') for line in lines))
+                with patch('homebrew.ares.subprocess.run', side_effect=FileNotFoundError):
+                    with self.assertRaises(FileNotFoundError):
+                        build.installer_ipk('1.2.3', files, app_id=app)
+        legacy = self.raw({'index.html': b'Hello'})
+        self.assertFalse(any(line.startswith('webOS-') for line in build.ipk_control_lines(legacy)))
+
+    def test_ares_output_must_match_staged_files(self):
+        from homebrew.ares import _payload
+        expected = {'file': b'ab'}
+        for changed in ({}, {'file': b'cd'}, {'file': b'ab', 'extra': b''}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                _payload(package.tgz(changed), {'file': 'file'}, expected, 'packageinfo.json')
+
+    def test_forced_c3_setup_must_be_visibly_distinct(self):
+        with tempfile.TemporaryDirectory() as work, patch('scripts.tv_web_build.compile_web', side_effect=lambda f: f):
+            root = Path(work).resolve()
+            (root / 'root').mkdir()
+            (root / 'root/release.json').write_text('{}')
+            (root / 'edition').mkdir()
+            (root / 'edition/edition.py').write_text('QA_LOCAL_C3 = True')
+            (root / 'manifest.json').write_text('{}')
+            manifest = {'versions': {}, 'files': {'edition/edition.py': {'size': 18}},
+                        'runtime': {'required_space': 0}}
+            with patch.object(build, 'verify_offline', return_value=manifest):
+                ipk = build.build_installer(root, root / 'out')
+                setup = build.installer_files(ipk.read_bytes())[build.APP_PREFIX + 'setup.html']
+                self.assertIn(b'<h1 id="heading">CYTV Root Setup - C3 No-root QA</h1>', setup)
+                files = build.tile_web_files('0.0.0', versions={})
+                files[build.APP_PREFIX + 'setup.html'] = b'<h1>changed</h1>'
+                with patch.object(build, 'tile_web_files', return_value=files):
+                    with self.assertRaisesRegex(ValueError, 'QA heading'):
+                        build.build_installer(root, root / 'unmarked')
+
     def test_homebrew_payload_requires_a_hidden_new_generation_home(self):
         info = {'id': build.IDENTITIES['root'], 'cytvProductGeneration': 2, 'visible': False}
         build.require_tile_home(info)
@@ -27,6 +87,8 @@ class InstallerPackageTests(unittest.TestCase):
         with patch('scripts.tv_web_build.compile_web', side_effect=lambda files: files):
             files = build.tile_web_files('0.0.0', versions={})
         info = json.loads(files[build.APP_PREFIX + 'appinfo.json'])
+        self.assertEqual(info['title'], 'CYTV Root Setup')
+        self.assertEqual(files[build.APP_PREFIX+'icon.png'], (Path(__file__).resolve().parents[2]/'assets/icons/setup-root.png').read_bytes())
         self.assertNotIn('requiredACG', info)
         self.assertEqual(info['cytvTileProtocol'], 1)
         self.assertIn(build.APP_PREFIX + 'setup.html', files)
@@ -301,7 +363,10 @@ class InstallerPackageTests(unittest.TestCase):
             build.stage_sources(staged / 'tv')
             build.stage_websockets(staged.parent)
             completed = subprocess.run([sys.executable, '-I', '-B', '-S', '-c',
-                'import sys; sys.path.insert(0, sys.argv[1]); from cytv.operations import Installer',
+                'import sys; sys.path.insert(0, sys.argv[1]); from cytv.operations import Installer; '
+                'from cytv.tv import SSAP; from types import SimpleNamespace; '
+                'client=SimpleNamespace(host="localhost",call=lambda _:dict(launchPoints=[dict(id="app",title="App")],devices=[],apps=[])); '
+                'assert SSAP.inventory(client,b"fallback")["apps"][0]["id"]=="app"',
                 directory], capture_output=True, text=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 

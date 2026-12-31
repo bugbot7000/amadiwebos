@@ -30,7 +30,8 @@
     return snapshot;
   }
   var grammar = {
-    inspect: /^(--prepare-supervisor)?$/,
+    inspect: /^(--prepare-supervisor( --progress [a-f0-9]{32})?)?$/,
+    'inspect-progress': /^[a-f0-9]{32}$/,
     'prepare-runtime': /^$/,
     'no-root-start': /^--operation [a-f0-9]{32} --candidate [a-f0-9]{64}$/,
     'no-root-status': /^--operation [a-f0-9]{32}$/,
@@ -42,7 +43,7 @@
     'homebrew-remove-status': /^--operation [a-f0-9]{32}$/,
     'homebrew-remove-tile': /^--operation [a-f0-9]{32}$/,
     install:
-      /^--operation [a-f0-9]{32} (--resume|--candidate [a-f0-9]{64}( --prepare-supervisor)?( --migrate-packaged-home)?( --activate-after-install)?)$/,
+      /^--operation [a-f0-9]{32} (--resume|--candidate [a-f0-9]{64}( --prepare-supervisor)?( --migrate-packaged-home)?( --activate-after-install| --home-chooser)?)$/,
     remove: /^--operation [a-f0-9]{32} (--resume|--candidate [a-f0-9]{64})$/
   };
   function call(action, tokens) {
@@ -78,7 +79,9 @@
         }
         timer = setTimeout(function () {
           finish('homebrew_timeout');
-        }, 125000);
+          // Bootstrap can perform several checks before invoking the installer.
+          // Leave time for its shared execution deadline and private stage cleanup.
+        }, 180000);
         bridge.onservicecallback = function (raw) {
           try {
             var reply = JSON.parse(raw);
@@ -120,6 +123,27 @@
               fail();
             var value = JSON.parse(reply.stdoutString);
             if (!value || typeof value.state !== 'string') fail();
+            // Only a reply for the original request can complete or resume it.
+            // No-root may report a missing or unreadable record without an ID.
+            var noRoot = action.indexOf('no-root-') === 0;
+            if (
+              noRoot ||
+              action === 'status' ||
+              action === 'install' ||
+              action === 'remove'
+            ) {
+              var unboundError =
+                noRoot &&
+                value.operation === undefined &&
+                (value.state === 'unavailable' ||
+                  (value.state === 'unknown' &&
+                    value.code === 'no-root-operation-unknown'));
+              if (
+                (value.operation !== tokens[1] && !unboundError) ||
+                (value.edition === 'no-root') !== noRoot
+              )
+                fail();
+            }
             finish(false, value);
           } catch (_) {
             finish('homebrew_invalid_reply');
@@ -146,7 +170,8 @@
               'candidate',
               'prepareSupervisor',
               'migrate',
-              'activateAfterInstall'
+              'activateAfterInstall',
+              'homeChooser'
             ]
           : ['operation', 'candidate']
       );
@@ -157,14 +182,20 @@
       )
         fail();
       args.push('--candidate', value.candidate);
-      ['prepareSupervisor', 'migrate', 'activateAfterInstall'].forEach(
-        function (k) {
-          if (value[k] !== undefined && typeof value[k] !== 'boolean') fail();
-        }
-      );
+      [
+        'prepareSupervisor',
+        'migrate',
+        'activateAfterInstall',
+        'homeChooser'
+      ].forEach(function (k) {
+        if (value[k] !== undefined && typeof value[k] !== 'boolean') fail();
+      });
       if (value.prepareSupervisor) args.push('--prepare-supervisor');
       if (value.migrate) args.push('--migrate-packaged-home');
+      if (value.activateAfterInstall && value.homeChooser) fail();
       if (value.activateAfterInstall) args.push('--activate-after-install');
+      // Home Chooser mode (#997): never combined with activation.
+      if (value.homeChooser) args.push('--home-chooser');
       return call(action, args);
     });
   }
@@ -174,6 +205,45 @@
     });
   }
   var api = {
+    watchInspection: function (token, update) {
+      token = id(token);
+      var timer,
+        stopped = false;
+      function stop() {
+        stopped = true;
+        clearTimeout(timer);
+      }
+      function poll() {
+        call('inspect-progress', [token]).then(function (value) {
+          if (stopped) return;
+          var n = value.completed;
+          if (
+            value.state === 'checking' &&
+            typeof n === 'number' &&
+            n > 0 &&
+            n <= 7 &&
+            n === Math.floor(n)
+          )
+            update(n);
+          if (!stopped) timer = setTimeout(poll, 700);
+        }, stop);
+      }
+      timer = setTimeout(poll, 500);
+      return call('inspect', [
+        '--prepare-supervisor',
+        '--progress',
+        token
+      ]).then(
+        function (value) {
+          stop();
+          return value;
+        },
+        function (error) {
+          stop();
+          throw error;
+        }
+      );
+    },
     inspect: function (value) {
       return Promise.resolve().then(function () {
         value = options(value || {}, ['prepareSupervisor']);

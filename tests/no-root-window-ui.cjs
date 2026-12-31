@@ -14,6 +14,10 @@ let origin;
 const contextURI = 'luna://com.gathin.tvhome.renewal/ribbonPresentationContext';
 const webOS2UA =
   'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/538.2 (KHTML, like Gecko) Large Screen WebAppManager Safari/538.2';
+const webOS4UA =
+  'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/53.0.2785.34 Safari/537.36 WebAppManager';
+const webOS5UA =
+  'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/68.0.3440.106 Safari/537.36 WebAppManager';
 const webOS6UA =
   'Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Safari/537.36 WebAppManager';
 const dismissURI = 'luna://com.gathin.tvhome.renewal/presentationDismissed';
@@ -123,11 +127,25 @@ async function home(browser, userAgent) {
           }
           const payload = JSON.parse(raw);
           native.calls.push({ uri, payload });
+          if (uri.endsWith('/presentationHandoff')) {
+            const lease = {
+              returnValue: true,
+              subscribed: payload.subscribe,
+              session: payload.session || 'a'.repeat(32),
+              generation: payload.generation ?? 0
+            };
+            const send = (reply) =>
+              this.onservicecallback(JSON.stringify(reply));
+            native.external = () => send({ ...lease, observedAt: Date.now() });
+            this.cancel = () => delete native.external;
+            send(lease);
+            return;
+          }
           let reply = {
             returnValue: false,
             errorText: 'Service not registered'
           };
-          if (uri === contextURI) {
+          if (uri === contextURI || uri.endsWith('/fullscreenHomeContext')) {
             reply = native.reply;
             if (native.holdContext) {
               native.releaseContext = () =>
@@ -135,6 +153,8 @@ async function home(browser, userAgent) {
               return;
             }
           }
+          if (native.helperReady && uri.endsWith('/status'))
+            reply = { returnValue: true };
           if (uri === dismissURI) reply = { returnValue: true };
           if (uri.endsWith('/homeStatus'))
             reply = { returnValue: true, enabled: true };
@@ -163,9 +183,13 @@ async function home(browser, userAgent) {
           }
           if (uri.endsWith('/getSystemInfo'))
             reply = { returnValue: true, UHD: false };
+          if (uri === 'luna://com.palm.connectionmanager/getStatus')
+            reply = { returnValue: true, wired: { state: 'connected' } };
           if (
             uri === 'luna://com.webos.applicationManager/launch' &&
-            JSON.parse(raw).id.startsWith('test.window.')
+            (payload.id.startsWith('test.window.') ||
+              payload.id === 'com.webos.app.firstuse-overlay' ||
+              payload.id === 'com.palm.app.settings')
           ) {
             native.replyToLaunch = (returnValue) => {
               delete native.replyToLaunch;
@@ -259,7 +283,10 @@ async function start(page, reason, focused = '#tiles .focused') {
 }
 async function physical(page, generation, content, overrides = {}) {
   const before = await page.evaluate(
-    (uri) => tvFixture.calls.filter((c) => c.uri === uri).length,
+    (uri) =>
+      tvFixture.calls.filter(
+        (c) => c.uri === uri || c.uri.endsWith('/fullscreenHomeContext')
+      ).length,
     contextURI
   );
   await event(
@@ -281,7 +308,9 @@ async function physical(page, generation, content, overrides = {}) {
   );
   await page.waitForFunction(
     ({ before, uri }) =>
-      tvFixture.calls.filter((c) => c.uri === uri).length > before,
+      tvFixture.calls.filter(
+        (c) => c.uri === uri || c.uri.endsWith('/fullscreenHomeContext')
+      ).length > before,
     { before, uri: contextURI }
   );
 }
@@ -309,6 +338,131 @@ async function visibility(page, hidden) {
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
 }
+// Single-tile Developer Mode loads local state without restoreProfile.
+// Hold the physical grant so both paths can assert the closed state.
+async function holdColdLaunch(page) {
+  if (info.cytvProductGeneration === 2 && info.defaultWindowType === 'card') {
+    await page.waitForFunction(() => window.RootLauncherRendered === true);
+    assert.equal(
+      await page.evaluate(() =>
+        tvFixture.calls.some((c) => c.uri.endsWith('/restoreProfile'))
+      ),
+      false
+    );
+  } else {
+    await page.waitForFunction(() => !!tvFixture.releaseStartup);
+  }
+  await page.evaluate(() => {
+    tvFixture.helperReady = true;
+    tvFixture.holdContext = true;
+  });
+}
+async function releaseColdLaunch(page) {
+  await page.evaluate(() => {
+    if (tvFixture.releaseStartup) tvFixture.releaseStartup();
+  });
+  await page.waitForFunction(() => !!tvFixture.releaseContext);
+  await page.evaluate(() => {
+    tvFixture.holdContext = false;
+    tvFixture.releaseContext();
+  });
+}
+
+async function fullscreenCard(browser) {
+  const { page, errors } = await home(browser, webOS4UA);
+  try {
+    const trace = 'b'.repeat(32);
+    await holdColdLaunch(page);
+    await event(
+      page,
+      'webOSLaunch',
+      { cytvHome: { reason: 'home', generation: 10, trace: 'c'.repeat(32) } },
+      {
+        returnValue: true,
+        eligible: false,
+        content: false,
+        generation: 10,
+        observedAgeMs: 1,
+        session: 'a'.repeat(32)
+      }
+    );
+    await page.waitForFunction(() =>
+      tvFixture.calls.some(
+        (c) =>
+          c.uri.endsWith('/presentationOutcome') &&
+          c.payload.outcome === 'received'
+      )
+    );
+    await mode(page, 'closed');
+    await releaseColdLaunch(page);
+    await mode(page, 'full');
+    await page.waitForFunction(() =>
+      tvFixture.calls.some(
+        (c) =>
+          c.uri.endsWith('/presentationOutcome') &&
+          c.payload.outcome === 'frame' &&
+          c.payload.entry === 'launch'
+      )
+    );
+    await theme(page, 'builtin:ribbon');
+    await event(
+      page,
+      'webOSRelaunch',
+      { cytvHome: { reason: 'home', generation: 11, trace } },
+      {
+        returnValue: true,
+        eligible: true,
+        content: true,
+        generation: 11,
+        observedAgeMs: 1,
+        session: 'a'.repeat(32)
+      }
+    );
+    await page.waitForFunction(() =>
+      tvFixture.calls.some(
+        (c) =>
+          c.uri.endsWith('/presentationOutcome') &&
+          c.payload.outcome === 'frame' &&
+          c.payload.entry === 'relaunch'
+      )
+    );
+    await mode(page, 'full');
+    assert.equal(
+      (await paint(page)).min,
+      255,
+      'opaque Ribbon covers the screen'
+    );
+    const reports = await page.evaluate(() =>
+      tvFixture.calls
+        .filter(
+          (c) =>
+            c.uri.endsWith('/presentationOutcome') &&
+            c.payload.entry === 'relaunch'
+        )
+        .map((c) => c.payload)
+    );
+    assert.deepEqual(
+      reports.map((r) => r.outcome),
+      ['received', 'ready', 'full', 'frame']
+    );
+    assert.ok(reports.every((r) => r.host === 'card' && r.trace === trace));
+    await page.locator('#btnSettings').click();
+    await page.locator('#settingsMain').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#settingsMain').waitFor({ state: 'hidden' });
+    await mode(page, 'full');
+    await page.keyboard.press('Escape');
+    await mode(page, 'closed');
+    assert.equal(await page.evaluate(() => tvFixture.closes), 1);
+    assert.deepEqual(errors, []);
+    console.log(
+      'PASS Developer Mode full-screen Home, opaque Ribbon, trace and Back'
+    );
+  } finally {
+    await page.close();
+  }
+}
+
 async function lifecycle(browser) {
   const { page, errors } = await home(browser);
   try {
@@ -317,8 +471,35 @@ async function lifecycle(browser) {
       await page.evaluate(() => ThemeManager.current().id),
       'builtin:classic'
     );
+    // Replay #1084 with the first service reply withheld beyond the bridge
+    // timeout. A fresh lookup must recover this same popup before Helper retries.
+    const before = await page.evaluate(() => {
+      tvFixture.holdContext = true;
+      return tvFixture.hides;
+    });
     await physical(page, 1, true);
     await mode(page, 'full');
+    assert.equal(
+      (await paint(page)).min,
+      255,
+      'visible wake stays opaque during lookup'
+    );
+    assert.equal(
+      await page.evaluate(() => window.NoRootHomeWindow.acceptsInput(13)),
+      false
+    );
+    await page.evaluate(() => {
+      tvFixture.holdContext = false;
+    });
+    await page.waitForFunction(
+      () => window.NoRootHomeWindow.token().generation === 1
+    );
+    await mode(page, 'full');
+    assert.equal(await page.evaluate(() => tvFixture.hides), before);
+    const scene = await page.locator('#homeSurface').boundingBox();
+    assert(
+      Math.abs(scene.width - width) < 1 && Math.abs(scene.height - height) < 1
+    );
     assert.equal(
       (await paint(page)).min,
       255,
@@ -463,6 +644,176 @@ async function lifecycle(browser) {
     await page.close();
   }
 }
+async function webOS4ColdRelaunch(browser) {
+  const { page, errors } = await home(browser, webOS4UA);
+  try {
+    await holdColdLaunch(page);
+    await event(
+      page,
+      'webOSLaunch',
+      { cytvHome: { reason: 'home', generation: 7 } },
+      {
+        returnValue: true,
+        eligible: true,
+        content: true,
+        generation: 8,
+        observedAgeMs: 1,
+        session: 'a'.repeat(32),
+        sourceRevision: 1
+      }
+    );
+    await releaseColdLaunch(page);
+    await mode(page, 'closed');
+    assert.deepEqual(
+      await page.evaluate(() => [
+        tvFixture.shows,
+        tvFixture.hides,
+        tvFixture.closes
+      ]),
+      [0, 0, 0]
+    );
+    await physical(page, 8, true);
+    await mode(page, 'full');
+    await page.locator('#tiles .focused').waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
+async function lgSettingsHandoff(browser) {
+  const { page, errors } = await home(browser);
+  try {
+    await start(page, {});
+    await theme(page, 'builtin:liquid-glass');
+    for (const result of ['refused', 'stale', 'accepted']) {
+      await page.locator('#btnSettings').click();
+      await page.locator('[data-category="advanced"]').click();
+      await page.locator('#renewalTV').click();
+      await page.waitForFunction(() => !!tvFixture.replyToLaunch);
+      if (result === 'stale') await event(page, 'webOSRelaunch', {});
+      await page.evaluate(
+        (ok) => tvFixture.replyToLaunch(ok),
+        result !== 'refused'
+      );
+      if (result === 'refused') await page.locator('#toast.shown').waitFor();
+      await mode(page, result === 'accepted' ? 'closed' : 'full');
+      assert.equal(
+        await page.evaluate(() => tvFixture.hides),
+        result === 'accepted' ? 1 : 0
+      );
+    }
+    assert.deepEqual(errors, []);
+    console.log(
+      'PASS LG TV settings from Liquid Glass: refused, stale and accepted launch'
+    );
+  } finally {
+    await page.close();
+  }
+}
+
+async function networkSettingsHandoff(browser) {
+  const { page, errors } = await home(browser);
+  const button = page.locator('#btnWifi');
+  const calls = (uri) =>
+    page.evaluate(
+      (uri) =>
+        tvFixture.calls.filter((c) => c.uri === uri).map((c) => c.payload),
+      uri
+    );
+  const launches = () => calls('luna://com.webos.applicationManager/launch');
+  const reply = (ok) => page.evaluate((ok) => tvFixture.replyToLaunch(ok), ok);
+  const overlay = {
+    id: 'com.webos.app.firstuse-overlay',
+    params: { target: 'network' }
+  };
+  const network = {
+    id: 'com.palm.app.settings',
+    params: { target: 'network' }
+  };
+  const settings = { id: 'com.palm.app.settings', params: {} };
+  try {
+    await start(page, {});
+    await physical(page, 11, false, { handoffSupported: true });
+    await mode(page, 'full');
+    await page.locator('#btnSettings').hover();
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(
+      await page.locator('#btnWifi.is-focused').innerText(),
+      'Ethernet'
+    );
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await launches(), [overlay]);
+    await mode(page, 'full');
+    await reply(true);
+    assert.equal(
+      (await paint(page)).max,
+      0,
+      'Ethernet must uncover LG network settings'
+    );
+    assert.deepEqual(await calls(dismissURI), [{ generation: 11 }]);
+
+    // A reply from the previous Home cannot hide the new one or start a fallback.
+    await event(page, 'webOSRelaunch', {});
+    for (const ok of [true, false]) {
+      await button.click();
+      const before = await launches();
+      await event(page, 'webOSRelaunch', {});
+      await reply(ok);
+      await mode(page, 'full');
+      assert.deepEqual(await launches(), before);
+    }
+
+    for (const [attempts, accepted] of [
+      [2, true],
+      [3, true],
+      [3, false]
+    ]) {
+      const before = (await launches()).length;
+      await button.click();
+      for (let i = 1; i < attempts; i++) {
+        await reply(false);
+        await mode(page, 'full');
+      }
+      await reply(accepted);
+      assert.deepEqual(
+        (await launches()).slice(before),
+        [overlay, network, settings].slice(0, attempts)
+      );
+      if (accepted) {
+        await mode(page, 'closed');
+        await event(page, 'webOSRelaunch', {});
+      } else {
+        await mode(page, 'full');
+        assert.match(
+          await page.locator('#toast.shown').innerText(),
+          /Network settings/
+        );
+      }
+    }
+    // A missing reply must neither launch another panel nor block a later
+    // remote shortcut. Ignore the original launch if it eventually succeeds.
+    await page.clock.install();
+    const hides = await page.evaluate(() => tvFixture.hides);
+    assert.equal(hides, 3);
+    await button.click();
+    const pending = await launches();
+    await page.clock.fastForward(6000);
+    await reply(true);
+    assert.deepEqual(await launches(), pending);
+    assert.equal(await page.evaluate(() => tvFixture.hides), hides);
+    await page.clock.fastForward(100);
+    await page.evaluate(() => tvFixture.external());
+    await mode(page, 'closed');
+    assert.deepEqual(errors, []);
+    console.log(
+      'PASS Ethernet handoff, fallbacks, stale replies, refusal and timeout'
+    );
+  } finally {
+    await page.close();
+  }
+}
+
 async function appHandoff(browser, userAgent = webOS6UA) {
   const { page, errors } = await home(browser, userAgent);
   const counters = () =>
@@ -515,6 +866,19 @@ async function appHandoff(browser, userAgent = webOS6UA) {
     await start(page, {});
     await physical(page, 1, true);
     await mode(page, 'full');
+    const pauses = await page.evaluate(() =>
+      tvFixture.calls
+        .filter((c) => c.uri.endsWith('/fullscreenHomeContext'))
+        .map((c) => c.payload)
+    );
+    assert.deepEqual(
+      pauses,
+      userAgent === webOS5UA
+        ? [{ generation: 1 }]
+        : userAgent === webOS6UA
+          ? [{ generation: 1, browserOnly: true }]
+          : []
+    );
     assert.equal(await page.locator('#tiles .focused').count(), 1);
     assert.equal(await page.locator('#tiles .focused').textContent(), focused);
     await page.locator('#btnSettings').hover();
@@ -529,6 +893,62 @@ async function appHandoff(browser, userAgent = webOS6UA) {
     console.log(
       'PASS app handoff, hidden keys, stale launch, restored focus, and Back',
       userAgent
+    );
+  } finally {
+    await page.close();
+  }
+}
+async function externalHandoff(browser) {
+  const { page, errors } = await home(browser);
+  try {
+    await start(page, { reason: 'startup' });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !!tvFixture.replyToLaunch);
+    await page.evaluate(() => {
+      tvFixture.external();
+      tvFixture.replyToLaunch(false);
+    });
+    await mode(page, 'full');
+    assert.equal(
+      await page.evaluate(
+        () =>
+          tvFixture.calls.filter((c) => c.uri.endsWith('/presentationHandoff'))
+            .length
+      ),
+      2,
+      'rearm after a rejected tile launch'
+    );
+    for (const generation of [0, 27]) {
+      if (generation) {
+        await physical(page, generation, false, { handoffSupported: true });
+        await mode(page, 'full');
+      }
+      assert.equal((await paint(page)).min, 255);
+      await page.evaluate(() => tvFixture.external());
+      await mode(page, 'closed');
+      assert.equal(
+        (await paint(page)).max,
+        0,
+        'external app is no longer covered'
+      );
+      assert.equal(await page.evaluate(() => !!tvFixture.external), false);
+    }
+    assert.deepEqual(
+      await page.evaluate(() => [tvFixture.hides, tvFixture.closes]),
+      [2, 0]
+    );
+    assert.deepEqual(errors, []);
+    // Without a confirmed change the service sends no handoff. Back still
+    // belongs to the reopened Home and releases the visible popup once.
+    await physical(page, 28, false, { handoffSupported: true });
+    await mode(page, 'full');
+    await page.keyboard.press('Escape');
+    await mode(page, 'closed');
+    assert.equal((await paint(page)).max, 0);
+    assert.equal(await page.evaluate(() => tvFixture.hides), 3);
+    assert.deepEqual(errors, []);
+    console.log(
+      'PASS #1136 external app handoff after startup and physical Home'
     );
   } finally {
     await page.close();
@@ -743,10 +1163,21 @@ async function video(browser) {
     args: ['--autoplay-policy=no-user-gesture-required']
   });
   try {
+    if (info.defaultWindowType === 'card') {
+      await webOS4ColdRelaunch(browser);
+      await fullscreenCard(browser);
+      return;
+    }
     const failures = [];
     const scenarios = [
       (browser) => appHandoff(browser, webOS2UA),
+      webOS4ColdRelaunch,
+      (browser) => appHandoff(browser, webOS4UA),
+      (browser) => appHandoff(browser, webOS5UA),
       appHandoff,
+      lgSettingsHandoff,
+      networkSettingsHandoff,
+      externalHandoff,
       stockHomeHandoff,
       (browser) => stockHomeHandoff(browser, true),
       lifecycle,

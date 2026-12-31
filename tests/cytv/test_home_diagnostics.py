@@ -1,6 +1,8 @@
 import errno
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -63,24 +65,69 @@ class HomeDiagnosticsTests(unittest.TestCase):
                     {'event':'launch','secret':'PAIRINGKEY'},
                     {'event':'home-diagnostic','session':'old','trigger':'home'},
                     {'event':'home-diagnostic','session':session,'trigger':'started','time':1},
-                    {'event':'home-diagnostic','session':session,'trigger':'foreground','foreground':'com.webos.app.home','foregroundAgeMs':0,'secret':'PAIRINGKEY'},
-                    {'event':'home-diagnostic','session':session,'trigger':'startup-foreground','id':'youtube.leanback.v4'},
+                    {'event':'home-diagnostic','session':session,'trigger':'foreground','foreground':'com.webos.app.home','foregroundAgeMs':0,'secret':'PAIRINGKEY',
+                     'openingKept':True,'watchedExit':False},
+                    {'event':'home-diagnostic','session':session,'trigger':'startup-foreground','id':'youtube.leanback.v4','openingKept':True},
                     {'event':'home-diagnostic','session':session,'trigger':'ir-home-unconfirmed',
                      'acceptedLaunches':2,'presentationContextRequested':True,'surface':'lg-home',
                      'secret':'PAIRINGKEY'},
                     {'event':'home-diagnostic','session':session,'trigger':'ir-home-unconfirmed',
                      'acceptedLaunches':99,'presentationContextRequested':'PAIRINGKEY','surface':'PAIRINGKEY'},
+                    {'event':'home-diagnostic','session':session,'trigger':'presentation-context',
+                     'launchSequence':1,'contextState':'superseded','generation':'PAIRINGKEY'},
+                    {'event':'home-diagnostic','session':session,'trigger':'presentation-context',
+                     'launchSequence':2,'contextState':'PAIRINGKEY'},
+                    {'event':'home-diagnostic','session':session,'trigger':'home-pause','pauseState':'refused','launchSequence':2},
+                    {'event':'home-diagnostic','session':session,'trigger':'home-pause','pauseState':'PAIRINGKEY'},
+                    {'event':'home-diagnostic','session':session,'trigger':'power','powerState':'Standby'},
+                    {'event':'home-diagnostic','session':session,'trigger':'power','powerState':'Power Off'},
+                    {'event':'home-diagnostic','session':session,'trigger':'power','powerState':'PAIRINGKEY'},
+                    {'event':'home-diagnostic','session':session,'trigger':'popup-handoff',
+                     'launchSequence':2,'handoffState':'missing-generation','params':'PAIRINGKEY',
+                     'foreground':'PAIRINGKEY','id':'PAIRINGKEY'},
+                    {'event':'home-diagnostic','session':session,'trigger':'popup-handoff',
+                     'handoffState':'PAIRINGKEY','generation':'PAIRINGKEY'},
+                    {'event':'home-diagnostic','session':session,'trigger':'popup-handoff',
+                     'handoffState':'missing-generation-card-changed','id':'PAIRINGKEY',
+                     'foreground':'PAIRINGKEY','displayId':123,'generation':456,'appId':'PAIRINGKEY'},
                     {'event':'home-diagnostic','session':session,'trigger':'expired','time':2},
                 ])
         with tempfile.TemporaryDirectory() as tmp:
             remote = Remote()
+            from cytv.checks import CheckList
+            checks = CheckList()
+            checks.update('ssh', 'pass')
+            def metadata(*args, **kwargs):
+                self.assertEqual(remote.commands[-1]['cmd'], 'diagnostics-stop')
+                return dict(returnValue=True, modelName='OLED55C1', firmwareVersion='03.10.11',
+                            sdkVersion='6.0.0', serialNumber='PAIRINGKEY')
+            remote.luna = metadata
             path = diagnostics.collect_home_report(remote, state.Store(tmp),
-                state.target('192.0.2.55', 'no-root'), lambda text: None)
+                state.target('192.0.2.55', 'no-root'), lambda text: None,
+                tv_info={'frontend': 'desktop'}, checks=checks)
             value = json.loads(path.read_text())
+            self.assertEqual(value['frontend'], 'desktop')
+            self.assertEqual(value['checks']['ssh'], 'pass')
+            self.assertEqual(value['tv']['modelName'], 'OLED55C1')
+            self.assertEqual(value['tv']['firmwareVersion'], '03.10.11')
             self.assertTrue(value['helper_diagnostics']['complete'])
             self.assertEqual(value['helper_diagnostics']['home_button'], 'not-tested')
             records = value['helper_diagnostics']['records']
-            self.assertEqual(len(records), 6)
+            self.assertEqual(len(records), 16)
+            self.assertEqual(records[14]['handoffState'], 'missing-generation-card-changed')
+            self.assertIs(records[1]['openingKept'], True)
+            self.assertIs(records[1]['watchedExit'], False)
+            self.assertNotIn('openingKept', records[2])
+            self.assertFalse({'appId', 'foreground', 'id', 'displayId', 'generation'} & records[14].keys())
+            self.assertEqual(records[12]['handoffState'], 'missing-generation')
+            self.assertNotIn('handoffState', records[13])
+            self.assertEqual([r.get('powerState') for r in records if r['trigger'] == 'power'],
+                             ['Standby', 'Power Off', None])
+            self.assertEqual(records[7]['pauseState'], 'refused')
+            self.assertNotIn('pauseState', records[8])
+            self.assertEqual(records[5]['launchSequence'], 1)
+            self.assertEqual(records[5]['contextState'], 'superseded')
+            self.assertNotIn('contextState', records[6])
             self.assertEqual(records[2]['id'], 'youtube.leanback.v4')
             self.assertEqual(records[3]['acceptedLaunches'], 2)
             self.assertIs(records[3]['presentationContextRequested'], True)
@@ -108,6 +155,23 @@ class HomeDiagnosticsTests(unittest.TestCase):
                     {'appId': 'invalid app ID', 'windowType': '_WEBOS_WINDOW_TYPE_HOME'},
                 ]},
                 {'trigger': 'foreground-windows', 'time': 85030, 'windows': []},
+                {'trigger': 'home-window', 'windowState': 'popup', 'launchSequence': 2},
+                {'trigger': 'home-window', 'windowState': 'private-window'},
+                {'trigger': 'presentation-outcome', 'outcome': 'timeout', 'trace': 'private-token'},
+                {'trigger': 'presentation-outcome', 'outcome': 'private-outcome'},
+                {'trigger': 'presentation-dismissed'},
+                {'trigger': 'presentation-progress', 'launchSequence': 2, 'trace': 'private-trace',
+                 'launchEntry': 'relaunch', 'windowStage': 'received', 'rendererReady': False,
+                 'contextTimeouts': 0, 'cancelledBy': 'hidden'},
+                {'trigger': 'presentation-progress', 'windowStage': 'context', 'launchEntry': 'initial',
+                 'rendererReady': True, 'contextTimeouts': 2, 'cancelledBy': None},
+                {'trigger': 'presentation-progress', 'windowStage': 'unobserved'},
+                {'trigger': 'presentation-progress', 'windowStage': 'private-stage', 'launchEntry': 'private-entry',
+                 'rendererReady': 1, 'contextTimeouts': True, 'cancelledBy': 'private-cause'},
+                {'trigger': 'presentation-outcome', 'outcome': 'blur', 'host': 'card', 'entry': 'initial',
+                 'elapsedMs': 25400, 'readyMs': 21000, 'focused': False, 'visible': True, 'trace': 'private-token'},
+                {'trigger': 'presentation-outcome', 'outcome': 'frame', 'host': 'private-host', 'entry': 'private-entry',
+                 'elapsedMs': -1, 'readyMs': True, 'visible': 'private-value'},
                 {'trigger': 'expired', 'time': 145000},
             ]
             return '\n'.join(json.dumps(dict(event='home-diagnostic', session=session, **event))
@@ -122,6 +186,24 @@ class HomeDiagnosticsTests(unittest.TestCase):
                 [(record['time'], record['windows']) for record in records
                  if record['trigger'] == 'foreground-windows'],
                 [(85012, windows), (85030, [])])
+            self.assertEqual(records[3]['windowState'], 'popup')
+            self.assertEqual(records[3]['launchSequence'], 2)
+            self.assertNotIn('windowState', records[4])
+            self.assertEqual(records[5]['outcome'], 'timeout')
+            self.assertNotIn('outcome', records[6])
+            self.assertEqual(records[7]['trigger'], 'presentation-dismissed')
+            self.assertEqual(records[8]['launchEntry'], 'relaunch')
+            self.assertEqual(records[8]['cancelledBy'], 'hidden')
+            self.assertIs(records[8]['rendererReady'], False)
+            self.assertEqual(records[9]['contextTimeouts'], 2)
+            self.assertEqual(records[10]['windowStage'], 'unobserved')
+            self.assertFalse(any(key in records[11] for key in
+                ('windowStage', 'launchEntry', 'rendererReady', 'contextTimeouts', 'cancelledBy')))
+            for key, value in dict(outcome='blur', host='card', entry='initial', elapsedMs=25400,
+                                   readyMs=21000, focused=False, visible=True).items():
+                self.assertEqual(records[12][key], value)
+                if key != 'outcome':
+                    self.assertNotIn(key, records[13])
             self.assertNotIn('private-', path.read_text())
 
     def test_diagnostic_requires_explicit_physical_observation(self):
@@ -196,6 +278,12 @@ class HomeDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(report['initial_cached_foreground'], initial)
                 self.assertEqual(report['last_cached_foreground'], final)
                 self.assertEqual(report['records'][1]['id'], final)
+                draft = diagnostics.issue_draft(json.loads(raw))
+                self.assertIn(scenario, draft['body'])
+                self.assertIn(expected, draft['body'])
+                self.assertIn('launch-request=1', draft['body'])
+                self.assertNotIn(initial, str(draft))
+                self.assertNotIn(final, str(draft))
                 self.assertNotIn('PRIVATE', raw)
                 self.assertNotIn('192.0.2.55', raw)
                 self.assertEqual([json.loads(call.args[1])['cmd'] for call in remote.upload.call_args_list],
@@ -204,6 +292,17 @@ class HomeDiagnosticsTests(unittest.TestCase):
                     self.assertEqual(report['home_button'], 'not-tested')
                     self.assertNotIn('home_destination', report)
                     self.assertNotIn('Briefly press Home once', ' '.join(output))
+
+    def test_issue_draft_keeps_partial_capture_distinct_and_filters_untrusted_values(self):
+        capture = dict(scenario='back-exit', complete=False, screen_after_back='PRIVATE',
+                       records=[{'trigger': 'home'}, {'trigger': 'PRIVATE'}, None, {'trigger': []}])
+        report = dict(action='home-diagnostics', edition='no-root', helper_diagnostics=capture)
+        body = diagnostics.issue_draft(report)['body']
+        self.assertIn('incomplete', body)
+        self.assertIn('home=1', body)
+        self.assertNotIn('PRIVATE', body)
+        for key, value in (('action', 'install'), ('edition', 'root'), ('helper_diagnostics', {'scenario': []})):
+            self.assertNotIn('Helper scenario', diagnostics.issue_draft(dict(report, **{key: value}))['body'])
 
     def test_skipped_back_and_audio_observations_are_unknown(self):
         from cytv import home_scenarios
@@ -416,6 +515,59 @@ class HomeDiagnosticsTests(unittest.TestCase):
         self.assertEqual([record['trigger'] for record in capture['records']],
                          ['started', 'foreground', 'launch-request', 'expired'])
 
+    def test_only_bounded_relay_outcomes_reach_the_recording(self):
+        remote = Mock()
+
+        def read(command):
+            session = json.loads(remote.upload.call_args.args[1])['nonce']
+            return '\n'.join(json.dumps(dict(event='home-diagnostic', session=session, **event)) for event in (
+                dict(trigger='started'),
+                dict(trigger='relay-exit', relayCode=27, retry=False, release='sync-dropped'),
+                dict(trigger='relay-exit', relayCode=20, retry=True, release='triple-home'),
+                dict(trigger='relay-exit', relayCode=True, retry='PRIVATE', release='PRIVATE'),
+                dict(trigger='expired')))
+
+        remote.run.side_effect = read
+        with tempfile.TemporaryDirectory() as tmp:
+            path = diagnostics.collect_home_report(remote, state.Store(tmp),
+                state.target('192.0.2.55', 'no-root'), Mock())
+            capture = json.loads(path.read_text())['helper_diagnostics']
+        exits = [r for r in capture['records'] if r['trigger'] == 'relay-exit']
+        self.assertEqual(len(exits), 3)
+        self.assertEqual(exits[0]['release'], 'sync-dropped')
+        self.assertIs(exits[0]['retry'], False)
+        self.assertEqual(exits[1]['relayCode'], 20)
+        self.assertIs(exits[1]['retry'], True)
+        self.assertNotIn('release', exits[1])
+        self.assertNotIn('relayCode', exits[2])
+        self.assertNotIn('PRIVATE', str(capture))
+
+    def test_lost_helper_after_live_tv_reports_final_readback_without_claiming_session_exit(self):
+        for result in (dict(state='failed', controller_running=False, relay_exit_code=24, secret='PRIVATE'),
+                       OSError('PRIVATE')):
+            remote = Mock()
+
+            def read(command, timeout=None):
+                if timeout is not None:
+                    if isinstance(result, Exception):
+                        raise result
+                    return json.dumps(result)
+                session = json.loads(remote.upload.call_args.args[1])['nonce']
+                return '\n'.join(json.dumps(dict(event='home-diagnostic', session=session, trigger=trigger))
+                                 for trigger in ('started', 'home'))
+
+            remote.run.side_effect = read
+            with tempfile.TemporaryDirectory() as tmp, patch('time.sleep'), \
+                    patch('time.monotonic', side_effect=[0, 0, 191, 191]):
+                path = diagnostics.collect_home_report(remote, state.Store(tmp),
+                    state.target('192.0.2.55', 'no-root'), Mock(), scenario='live-tv')
+                report = json.loads(path.read_text())['helper_diagnostics']
+            self.assertFalse(report['complete'])
+            self.assertEqual(report['after_recording'], {'state': 'unavailable'} if isinstance(result, Exception)
+                             else {'state': 'failed', 'controller_running': False, 'relay_exit_code': 24})
+            self.assertNotIn('PRIVATE', str(report))
+            self.assertEqual([r['trigger'] for r in report['records']], ['started', 'home'])
+
     def test_saves_partial_recording_when_tv_does_not_reconnect_in_time(self):
         remote = Mock()
 
@@ -467,7 +619,63 @@ class HomeDiagnosticsTests(unittest.TestCase):
             self.assertEqual(remote.commands[-1]['cmd'],'diagnostics-stop')
             path = diagnostics.create_report(store, 'home-diagnostics', profile, 'home-diagnostics', failure.exception)
             self.assertEqual(json.loads(path.read_text()).get('helper_diagnostics'),
-                             {'failure_stage': 'start-unacknowledged', 'scenario': 'usual-home'})
+                             {'failure_stage': 'start-unacknowledged', 'scenario': 'usual-home',
+                              'startup': {'state': 'unavailable'}})
+
+    @unittest.skipUnless(shutil.which('node'), 'requires Node')
+    def test_unacknowledged_recording_reports_only_saved_release_category_and_age(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / 'state'
+            directory.mkdir()
+            log = directory / 'controller.log'
+            start = dict(event='start', startupSchema=1, pid=1234, generation='PRIVATE')
+            failed = dict(state='failed', controller_running=False, relay_exit_code=27)
+            remote = Mock()
+
+            def run(command, timeout=None):
+                if timeout is None:
+                    return ''
+                _, flag, program, generation = shlex.split(command)
+                program = program.replace("'/media/developer/apps/usr/palm/applications/com.local.nativehome'",
+                                          json.dumps(Path(tmp).as_posix()))
+                return subprocess.check_output(['node', flag, 'Date.now=function(){return 200000000};' + program,
+                                                generation], text=True)
+
+            remote.run.side_effect = run
+            store = state.Store(tmp)
+            profile = state.target('192.0.2.55', 'no-root')
+
+            def capture(*events):
+                log.write_text(''.join(json.dumps(item) + '\n' for item in (start, *events)))
+                with patch('time.sleep'), patch('time.monotonic', side_effect=[0, 0, 1, 6]):
+                    with self.assertRaises(UserError) as failure:
+                        diagnostics.collect_home_report(remote, store, profile, Mock())
+                self.assertEqual(json.loads(remote.upload.call_args.args[1])['cmd'], 'diagnostics-stop')
+                path = diagnostics.create_report(store, 'home-diagnostics', profile, 'home-diagnostics', failure.exception)
+                result = json.loads(path.read_text())['helper_diagnostics']
+                self.assertEqual(result['failure_stage'], 'start-unacknowledged')
+                return result['startup']
+
+            exit_record = dict(event='worker-exit', code=27)
+            for tag in ('triple-home', 'sync-dropped'):
+                saved = dict(exit_record, release=tag, time=199940000)
+                self.assertEqual(capture(saved), dict(failed, relay_release=tag, relay_exit_age_seconds=60))
+            self.assertEqual(capture(exit_record), failed)
+            for timestamp in (None, -1, 0, True, 'PRIVATE', 200000001):
+                self.assertEqual(capture(dict(saved, time=timestamp)), dict(failed, relay_release=tag))
+            for newer in (dict(event='worker-ready'), dict(event='worker', message='INPUT_WAIT'),
+                          dict(event='worker', message='EXIT 17')):
+                self.assertEqual(capture(saved, newer), dict(state='stopped', controller_running=False))
+            self.assertEqual(capture(dict(exit_record, time=199999500)), dict(failed, relay_exit_age_seconds=0))
+            self.assertEqual(capture(saved, start), dict(state='stopped', controller_running=False))
+            self.assertEqual(capture(dict(saved, code=17)), dict(failed, relay_exit_code=17))
+            self.assertEqual(capture(dict(exit_record, release='PRIVATE', time=200000001)), failed)
+            self.assertEqual(capture(dict(exit_record, time=1)), dict(failed, relay_exit_age_seconds=86400))
+            self.assertEqual(capture(saved, {'event': 'worker-start'}, exit_record), failed)
+            self.assertEqual(capture(saved, {'event': 'worker-exit', 'code': None}),
+                             dict(state='failed', controller_running=False))
+            remote.run.side_effect = lambda command, **kw: 'unreadable' if kw else ''
+            self.assertEqual(capture(saved), {'state': 'unavailable'})
 
     def test_cli_exports_failed_control_upload_separately_from_log_read_failure(self):
         from cytv import cli

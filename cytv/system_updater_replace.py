@@ -7,20 +7,15 @@ from pathlib import Path
 import zlib
 
 
-REPLACEMENT_SOURCES = {
-    '1.2.9': ('1.1.0', '1.1.1'),
-    '1.2.10': ('1.1.0', '1.1.1', '1.2.9'),
-    '1.2.11': ('1.2.10',),
-    '1.2.12': ('1.2.10', '1.2.11'),
-    '1.2.13': ('1.2.12',),
-}
+REPLACEMENT_SOURCE = '1.2.12'
+REPLACEMENT_TARGET = '1.2.13'
 
 
 def support_source():
     from .system_rollback_recovery import SCRIPT
     tree=ast.parse(SCRIPT)
     names={'encode','digest','read','original_code','load_sources'}
-    return 'import hashlib,json,os,re,stat,sys\nfrom pathlib import Path,PurePosixPath\n'+ f'REPLACEMENT_SOURCES = {REPLACEMENT_SOURCES!r}\n' + '\n'.join(ast.get_source_segment(SCRIPT,n) for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names)+'\n'
+    return 'import hashlib,json,os,re,stat,sys\nfrom pathlib import Path,PurePosixPath\n'+ f'REPLACEMENT_SOURCE = {REPLACEMENT_SOURCE!r}\nREPLACEMENT_TARGET = {REPLACEMENT_TARGET!r}\n' + '\n'.join(ast.get_source_segment(SCRIPT,n) for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names)+'\n'
 
 
 SCRIPT=r'''
@@ -84,7 +79,7 @@ def old_proof(manager,system):
     profile=None
     if tx is not None:
         if tx['edition']!='root' or tx['phase'] not in ('complete','rolled-back','aborted') or tx.get('homeResumePhase')!=tx['phase']:raise ValueError('Finish the existing System recovery before replacement')
-        manager._profile(tx);profile={'name':tx['profile'],'sha256':digest(read(system/(tx['profile']+'.json')))}
+        manager._profile(tx);profile={'name':tx['profile'],'sha256':digest(read(system/(tx['profile']+'.json'),10*1024*1024))}
     return {'code':original_code(system),'transaction':digest(encode(tx)),'profile':profile,
             'registration':digest(read(system/'registration.json')),'home':preserved_home()}
 
@@ -122,7 +117,7 @@ def archive_proof(archive,job):
     tx=json.loads(read(archive/'transaction.json')) if os.path.lexists(archive/'transaction.json') else None
     if digest(encode(tx))!=job['old']['transaction']:raise ValueError('Original System journal changed')
     profile=job['old']['profile']
-    if profile and digest(read(archive/(profile['name']+'.json')))!=profile['sha256']:raise ValueError('Original saved profile backup changed')
+    if profile and digest(read(archive/(profile['name']+'.json'),10*1024*1024))!=profile['sha256']:raise ValueError('Original saved profile backup changed')
 
 def rewritten_service(code,proc=Path('/proc'),node=Path('/usr/bin/node'),uid=0):
     matches=[];code=Path(code).resolve(strict=True)
@@ -231,11 +226,9 @@ def replace(bundle,setup,cleanup,manager,store,ownership,remove,terminal_removal
     files=setup.package_files(setup.safe(bundle/'system-updater.ipk'))
     version=json.loads(files['usr/palm/applications/'+APP+'/appinfo.json'])
     target_version=version.get('version')
-    if version.get('id')!=APP or target_version not in REPLACEMENT_SOURCES:raise ValueError('This replacement requires a supported System Updater bundle')
-    public_root_only = target_version in ('1.2.12', '1.2.13')
-    if public_root_only and manifest.get('product_schema', 1) != 1:
+    if version.get('id')!=APP or target_version != REPLACEMENT_TARGET:raise ValueError('This replacement requires a supported System Updater bundle')
+    if manifest.get('product_schema', 1) != 1:
         raise ValueError('Unsupported product generation for Root supervisor replacement')
-    stock_home_required = public_root_only or target_version in ('1.2.10', '1.2.11')
     job=store.read('system-replacement');lease=ownership.status();retired=None;bootstrap=None;bootstrap_admission=None
     reserved=(job is not None and lease and not lease['terminal'] and lease['owner']=='system-replace'
               and lease['journal']=='system-replacement.json' and lease['stage']=='reserved' and lease['id']!=job.get('id'))
@@ -273,20 +266,18 @@ def replace(bundle,setup,cleanup,manager,store,ownership,remove,terminal_removal
     if job is None:
         # Inspect every proof before reserving a new operation or disabling code.
         old=old_proof(manager,system)
-        if manager.io.owner_identity(APP)['version'] not in REPLACEMENT_SOURCES[target_version]:raise ValueError('Installed System Updater is not supported by this replacement bundle')
-        if public_root_only and 'system_updater/product-generation.json' in old['code']:
+        if manager.io.owner_identity(APP)['version'] != REPLACEMENT_SOURCE:raise ValueError('Installed System Updater is not supported by this replacement bundle')
+        if 'system_updater/product-generation.json' in old['code']:
             raise ValueError('Unsupported installed product generation for Root supervisor replacement')
-        if target_version == '1.2.13':
-            require_bundled_engine(system)
-        if stock_home_required:require_stock_home(manager)
+        require_bundled_engine(system)
+        require_stock_home(manager)
         if bootstrap is None:cleanup.operate('status',state=system)
         resume=lease['id'] if lease and not lease['terminal'] and lease['owner']=='system-replace' and lease['journal']=='system-replacement.json' and lease['stage']=='reserved' else None
     def eligible():
         nonlocal bootstrap_admission
         pending_journals('system-bootstrap' if job is not None and job['stage']=='provision' else 'system-replace')
-        if stock_home_required and (job is None or job['stage']=='capture'):
+        if job is None or job['stage']=='capture':
             require_stock_home(manager)
-        if target_version == '1.2.13' and (job is None or job['stage']=='capture'):
             require_bundled_engine(system)
         if job is not None and job['stage']=='capture' and 'bootstrap_admission' in job:
             admission=job['bootstrap_admission']

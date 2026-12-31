@@ -11,7 +11,8 @@
     key = 'cytv.installer.operation',
     editionKey = 'cytv.installer.operation.edition',
     cleanKey = 'cytv.installer.clean-removal';
-  var inspected = null,
+  var liveChecks = null,
+    inspected = null,
     job = null,
     operation = null,
     operationEdition = null,
@@ -35,11 +36,26 @@
     var text = root.InstallerDiagnosticI18n(k);
     return text === k ? i18n.t(k) : text;
   }
-  function remember(id, edition) {
+  function remember(id, edition, beforeStart) {
     if (!/^[a-f0-9]{32}$/.test(id)) throw new Error('invalid_request');
-    operationEdition = edition === 'no-root' ? 'no-root' : 'root';
-    root.localStorage.setItem(editionKey, operationEdition);
-    root.localStorage.setItem(key, id);
+    var next = edition === 'no-root' ? 'no-root' : 'root';
+    if (id === operation && next === operationEdition && !beforeStart) return;
+    try {
+      root.localStorage.setItem(editionKey, next);
+      if (root.localStorage.getItem(editionKey) !== next)
+        throw new Error('request_not_saved');
+      root.localStorage.setItem(key, id);
+      if (root.localStorage.getItem(key) !== id)
+        throw new Error('request_not_saved');
+    } catch (_) {
+      // Existing work can still be inspected in memory. Never start new work
+      // unless reopening the tile will recover both its ID and its edition.
+      if (beforeStart) {
+        message = 'setupNotSaved';
+        throw new Error('request_not_saved');
+      }
+    }
+    operationEdition = next;
     operation = id;
   }
   function dailyHome(edition) {
@@ -96,6 +112,8 @@
   function focus(id) {
     var target =
       doc.getElementById(id) ||
+      (screen === 'review' &&
+        content.querySelector('.actions button:not([disabled])')) ||
       content.querySelector('button:not([disabled])') ||
       doc.getElementById('language');
     if (target) {
@@ -116,6 +134,9 @@
     hint.textContent = t('navigation');
   }
   function observedChecks() {
+    if (liveChecks && screen === 'checking' && !job) return liveChecks;
+    if (cleanOperation)
+      return progress.observe(inspected, cleanResult, cleanFailure);
     return progress.observe(
       inspected,
       job,
@@ -130,9 +151,14 @@
       names = installation
         ? job.edition === 'no-root'
           ? progress.noRootInstallation
-          : progress.installation
+          : progress.installation.filter(function (key) {
+              // Home Chooser mode (#997) never activates Change Home.
+              return key !== 'activate-home' || !homeChooserJob(job);
+            })
         : progress.preflight,
       label = function (key) {
+        if (key === 'no-root-pairing' && job && job.stage !== 'pairing')
+          return t('localInventory');
         if (key === 'activate-home' && job && job.edition === 'no-root')
           return t('noRootHelperActivation');
         return (
@@ -142,7 +168,9 @@
       section = element('section', undefined, 'check-panel'),
       title = element(
         'h3',
-        label(installation ? 'installationTitle' : 'preflightTitle')
+        installation && job.edition === 'no-root'
+          ? t('noRootReview')
+          : label(installation ? 'installationTitle' : 'preflightTitle')
       ),
       list = element('ol', undefined, 'check-steps');
     title.id = 'setup-checklist-title';
@@ -181,7 +209,7 @@
       'confirm',
       action === 'no-root-install'
         ? 'noRootReview'
-        : action === 'install'
+        : action === 'install' || action === 'install-home-chooser'
           ? 'review'
           : action === 'clean-remove'
             ? 'remove'
@@ -195,7 +223,12 @@
     );
     content.setAttribute('data-confirm-action', action);
     paragraph(copy);
-    if (action === 'clean-remove') paragraph('cleanKeepInstaller');
+    if (action === 'clean-remove') {
+      // Home Chooser mode (#997): removal is unchanged; remind to select LG Home in Home Chooser first.
+      if (homeChooser(inspected).launcher_active === true)
+        paragraph('homeChooserRemoveFirst');
+      paragraph('cleanKeepInstaller');
+    }
     var actions = controls();
     button(actions, 'cancel', t('cancel'), cancel);
     button(actions, 'confirm', t('confirm'), submit, 'primary');
@@ -221,6 +254,62 @@
       result.installation.migrate_available === false
     );
   }
+  // Home Chooser mode (#997): offered only when Home Chooser is installed.
+  function homeChooser(result) {
+    var value = result && result.home_chooser;
+    return value && typeof value === 'object' ? value : {};
+  }
+  function canControlHome(result) {
+    var value = homeChooser(result);
+    return (
+      root.CYTVHomeChooserRequired !== true &&
+      value.installed === false &&
+      value.launcher_active === false &&
+      value.external_home === false
+    );
+  }
+  function homeChooserReady(result) {
+    var value = homeChooser(result);
+    return value.installed === true && value.launcher_active === false;
+  }
+  var chooserBridge = null;
+  function openChooser(retire) {
+    if (chooserBridge) return;
+    var request, timer;
+    function finish(ok) {
+      if (chooserBridge !== request) return;
+      clearTimeout(timer);
+      chooserBridge = null;
+      if (retire === true) {
+        close();
+        return;
+      }
+      if (!ok && doc.getElementById('open-chooser'))
+        hint.textContent = t('chooserOpenFailed');
+    }
+    try {
+      chooserBridge = request = new root.PalmServiceBridge();
+      timer = setTimeout(function () {
+        finish(false);
+      }, 5000);
+      request.onservicecallback = function (raw) {
+        try {
+          finish(JSON.parse(raw).returnValue === true);
+        } catch (e) {
+          finish(false);
+        }
+      };
+      request.call(
+        'luna://com.webos.applicationManager/launch',
+        JSON.stringify({ id: 'org.webosbrew.homechooser' })
+      );
+    } catch (e) {
+      finish(false);
+    }
+  }
+  function homeChooserJob(value) {
+    return !!value && value.home_manager === 'home-chooser';
+  }
   function managedHome(result) {
     return (
       result &&
@@ -234,6 +323,7 @@
     return (
       inspected.state === 'prerequisites' &&
       !operation &&
+      homeChooser(inspected).installed === false &&
       /^[a-f0-9]{64}$/.test(inspected.payload_sha256 || '')
     );
   }
@@ -265,7 +355,7 @@
         code
       );
     }
-    if (data && !hideAdvice && code !== 'homebrew_exec_denied') {
+    if (data && !hideAdvice) {
       var description = element('div');
       diagnostics.explain(description, data, t);
       content.insertBefore(description, actions);
@@ -409,7 +499,7 @@
       cleanVerified() ||
         result.restart_required === true ||
         (canContinueClean() && result.code === 'removal-pending') ||
-        !!cleanTileResult
+        (!!cleanTileResult && cleanFailure !== 'homebrew_exec_denied')
     );
     focus(tileRemoved ? 'close' : 'refresh');
     if (
@@ -495,7 +585,16 @@
       var denied = controls();
       button(denied, 'refresh', t('refresh'), refresh);
       button(denied, 'close', t('close'), close);
-      addDiagnostics(job, 'homebrew_exec_denied');
+      addDiagnostics(job, 'homebrew_exec_denied', true);
+      focus('refresh');
+      return;
+    }
+    if (message === 'setupNotSaved') {
+      begin('recovery', 'recovery');
+      paragraph(message);
+      var retry = controls();
+      button(retry, 'refresh', t('refresh'), refresh, 'primary');
+      button(retry, 'close', t('close'), close);
       focus('refresh');
       return;
     }
@@ -511,7 +610,8 @@
         running ? 'progress' : 'recovery'
       );
       drawChecks();
-      if (running)
+      if (message === 'lost') paragraph('lost');
+      else if (running)
         paragraph(
           job.stage === 'pairing'
             ? 'noRootPairing'
@@ -609,7 +709,10 @@
       button(runtimeActions, 'refresh', t('refresh'), refresh, 'primary');
       button(runtimeActions, 'close', t('close'), close);
       addDiagnostics(inspected, transportFailure);
-    } else if (state === 'prerequisites' && !canPrepareForSetup()) {
+    } else if (
+      state === 'prerequisites' &&
+      (root.CYTVHomeChooserRequired || !canPrepareForSetup())
+    ) {
       begin('prerequisites', 'prerequisites');
       drawChecks();
       paragraph('runtimeBody');
@@ -626,14 +729,14 @@
     } else if (state === 'no_root_ready') {
       begin('no-root-review', 'noRootReview');
       drawChecks();
-      paragraph('noRootReviewBody');
+      paragraph(inspected.qa_local_c3 ? 'localInventory' : 'noRootReviewBody');
       var fallback = controls();
       button(
         fallback,
         'install',
         t('noRootInstall'),
         function () {
-          ask('no-root-install', 'install', 'noRootConfirm');
+          ask('no-root-install', 'install', 'localInstallConfirm');
         },
         'primary'
       );
@@ -668,20 +771,56 @@
     } else if (managedHome(inspected)) {
       begin('installed', 'installed');
       versions();
-      paragraph(message || 'readyHome');
+      var chooser = homeChooser(inspected);
+      var external = chooser.external_home === true;
+      var active = chooser.launcher_active === true;
+      var offerChooser = chooser.installed === true && (external || active);
+      if (offerChooser) {
+        if (active && chooser.root_selected === true)
+          paragraph('chooserSelected');
+        else if (active && chooser.root_selected === false)
+          paragraph('chooserOther');
+        else paragraph('homeChooserManaged');
+      } else {
+        paragraph(message || 'readyHome');
+        if (external) paragraph('homeChooserRequired');
+        else if (chooser.installed === true)
+          paragraph(
+            homeChooserReady(inspected)
+              ? 'homeChooserHandoff'
+              : 'homeChooserUnknown'
+          );
+      }
       var maintenance = controls();
-      button(
-        maintenance,
-        'activate',
-        t('activate'),
-        function () {
-          ask('activate', 'activate', 'activateConfirm');
-        },
-        'primary'
-      );
-      button(maintenance, 'restore', t('restore'), function () {
-        ask('restore', 'restore', 'restoreConfirm');
-      });
+      if (offerChooser)
+        button(
+          maintenance,
+          'open-chooser',
+          t('openChooser'),
+          openChooser,
+          'primary'
+        );
+      if (canControlHome(inspected))
+        button(
+          maintenance,
+          'activate',
+          t('activate'),
+          function () {
+            ask('activate', 'activate', 'activateConfirm');
+          },
+          'primary'
+        );
+      // Only Home Chooser can restore LG Home while a launcher is active.
+      if (
+        (external || chooser.installed === true) &&
+        chooser.launcher_active !== false
+      ) {
+        if (!offerChooser)
+          button(maintenance, 'refresh', t('refresh'), refresh, 'primary');
+      } else
+        button(maintenance, 'restore', t('restore'), function () {
+          ask('restore', 'restore', 'restoreConfirm');
+        });
       button(
         maintenance,
         'remove',
@@ -707,26 +846,72 @@
       button(existing, 'refresh', t('refresh'), refresh);
       button(existing, 'close', t('close'), close);
       addDiagnostics(inspected, 'existing_installation');
-    } else if (canInstall(inspected) || canPrepareForSetup()) {
+    } else if (
+      state === 'chooser_setup' ||
+      canInstall(inspected) ||
+      canPrepareForSetup()
+    ) {
       var preparing = state === 'prerequisites';
       begin(preparing ? 'prerequisites' : 'review', 'review');
       drawChecks();
-      paragraph('reviewBody');
-      if (preparing) paragraph('runtimeBody');
-      var actions = controls();
-      button(
-        actions,
-        'install',
-        t('installAndActivate'),
-        function () {
-          ask(
-            'install',
-            'install',
-            preparing ? 'prepareInstallConfirm' : 'installConfirm'
+      var actions;
+      if (preparing || (canInstall(inspected) && canControlHome(inspected))) {
+        paragraph('reviewBody');
+        if (preparing) paragraph('runtimeBody');
+        actions = controls();
+        button(
+          actions,
+          'install',
+          t('installAndActivate'),
+          function () {
+            ask(
+              'install',
+              'install',
+              preparing ? 'prepareInstallConfirm' : 'installConfirm'
+            );
+          },
+          'primary'
+        );
+      } else if (canInstall(inspected) && homeChooserReady(inspected)) {
+        paragraph('homeChooserReviewBody');
+        actions = controls();
+        button(
+          actions,
+          'install-home-chooser',
+          t('install'),
+          function () {
+            ask(
+              'install-home-chooser',
+              'install-home-chooser',
+              'homeChooserConfirm'
+            );
+          },
+          'primary'
+        );
+      } else {
+        paragraph(
+          homeChooser(inspected).installed === true &&
+            homeChooser(inspected).launcher_active === true
+            ? 'homeChooserSelectLgHome'
+            : root.CYTVHomeChooserRequired &&
+                homeChooser(inspected).installed === false
+              ? 'homeChooserRequired'
+              : 'homeChooserUnknown'
+        );
+        actions = controls();
+        if (
+          homeChooser(inspected).installed === true &&
+          homeChooser(inspected).launcher_active === true
+        )
+          button(
+            actions,
+            'open-chooser',
+            t('openChooser'),
+            openChooser,
+            'primary'
           );
-        },
-        'primary'
-      );
+        else button(actions, 'refresh', t('refresh'), refresh, 'primary');
+      }
       button(actions, 'close', t('close'), close);
       addDiagnostics(transportFailure ? inspected : null, transportFailure);
     } else if (
@@ -789,6 +974,18 @@
         : 'activationUnverified';
     return true;
   }
+  // Home Chooser mode (#997): the install has no activation to finish. Its
+  // verified completion retires the saved request like a finished activation.
+  function homeChooserInstalled(status) {
+    return (
+      status.operation === operation &&
+      status.action === 'install' &&
+      status.state === 'complete' &&
+      status.home_manager === 'home-chooser' &&
+      !!status.result &&
+      status.result.external_home === 'home-chooser'
+    );
+  }
   function needsSetupInspection(status) {
     return (
       status.operation === operation &&
@@ -815,8 +1012,17 @@
       return;
     }
     if (result.state === 'unknown' || result.state === 'unavailable') {
+      if (operation) {
+        job = {
+          state: 'unknown',
+          edition: 'no-root',
+          operation: operation,
+          code: result.code
+        };
+        message = 'lost';
+        return;
+      }
       job = null;
-      forgetOperation();
       if (result.state === 'unavailable') {
         inspected = Object.assign({}, inspected, result, {
           state: 'no_root_unavailable'
@@ -827,7 +1033,10 @@
     if (result.operation) remember(result.operation, 'no-root');
     job = Object.assign({ action: 'install' }, result);
   }
+  // A client opened before supervisor registration retains its original
+  // bus permissions. Retire only that client after confirmed installation.
   function refresh(focusId) {
+    var registeredRoot = false;
     if (busy) return;
     if (cleanOperation) return requestClean('cleanStatus');
     busy = refreshing = true;
@@ -887,21 +1096,76 @@
             },
             status
           );
-        noRootStatus(status);
-        return bridge.inspect({ prepareSupervisor: true });
+        // Unknown does not prove a clean TV. Only a fresh inspection may
+        // offer another install. Keep the saved ID if the inspection fails.
+        return bridge
+          .inspect({ prepareSupervisor: true })
+          .then(function (current) {
+            if (
+              current.state === 'no_root_ready' ||
+              canInstall(current) ||
+              managedHome(current) ||
+              (current.edition === 'no-root' &&
+                /^[a-f0-9]{32}$/.test(current.operation || '') &&
+                ['pending', 'recovery_required', 'complete'].indexOf(
+                  current.state
+                ) >= 0)
+            ) {
+              forgetOperation();
+              job = null;
+              return current;
+            }
+            return status;
+          });
       });
     } else {
       if (!inspected) {
         begin('checking', 'checking');
         drawChecks();
       }
-      read = bridge.inspect({ prepareSupervisor: true });
+      if (
+        !inspected &&
+        !job &&
+        bridge.watchInspection &&
+        root.crypto &&
+        root.crypto.getRandomValues
+      ) {
+        read = bridge
+          .watchInspection(uuid(), function (count) {
+            if (screen !== 'checking' || !refreshing) return;
+            liveChecks = {};
+            progress.preflight.forEach(function (name, index) {
+              liveChecks[name] =
+                index < count
+                  ? 'pass'
+                  : index === count
+                    ? 'running'
+                    : 'pending';
+            });
+            drawChecks();
+          })
+          .then(
+            function (result) {
+              liveChecks = null;
+              return result;
+            },
+            function (error) {
+              liveChecks = null;
+              throw error;
+            }
+          );
+      } else read = bridge.inspect({ prepareSupervisor: true });
     }
     read
       .then(function (result) {
         accessDenied = false;
         transportFailure = null;
-        if (message === 'lost' || message === 'failed') message = null;
+        if (
+          message === 'lost' ||
+          message === 'failed' ||
+          message === 'setupNotSaved'
+        )
+          message = null;
         inspected = result;
         runtimePreparation = null;
         if (
@@ -939,6 +1203,15 @@
         )
           return bridge.status(operation).then(function (status) {
             if (activationStatus(status)) return;
+            if (homeChooserInstalled(status)) {
+              registeredRoot = root.CYTVFreshRecovery === true;
+              job = null;
+              message = null;
+              forgetOperation();
+              // The receipt can outlive Root. Only the current inspection
+              // below decides whether Root is remembered for daily launch.
+              return;
+            }
             if (
               status.state === 'complete' &&
               (status.current === true ||
@@ -959,18 +1232,22 @@
         function () {
           busy = refreshing = false;
           if (!operation && !job && !inspected.active_operation) {
+            if (canInstall(inspected) || inspected.state === 'chooser_setup')
+              dailyHome(null);
             var installedEdition = managedHome(inspected)
               ? 'root'
               : inspected.state === 'no_root_installed'
                 ? 'no-root'
                 : null;
-            if (
-              installedEdition &&
-              dailyHome(installedEdition) &&
-              root.location.hash === '#open'
-            ) {
-              root.location.replace('index.html');
-              return;
+            if (installedEdition && dailyHome(installedEdition)) {
+              if (registeredRoot && installedEdition === 'root') {
+                openChooser(true);
+                return;
+              }
+              if (root.location.hash === '#open') {
+                root.location.replace('index.html');
+                return;
+              }
             }
           }
           render();
@@ -982,6 +1259,7 @@
           transportFailure = failureCode(error, 'inspect');
           if (operation) {
             job = job || { state: 'unknown' };
+            job.can_resume = false;
             message = 'lost';
           } else {
             inspected = { state: 'unsupported' };
@@ -1020,7 +1298,10 @@
           focus(previous);
           return;
         }
-        if (result.state === 'complete' && result.current === true) {
+        if (
+          homeChooserInstalled(result) ||
+          (result.state === 'complete' && result.current === true)
+        ) {
           job = null;
           refresh();
           return;
@@ -1049,8 +1330,15 @@
       })
       .join('');
   }
-  function startInstall(noRoot) {
-    remember(uuid(), noRoot ? 'no-root' : 'root');
+  function startInstall(noRoot, forHomeChooser) {
+    if (
+      !noRoot &&
+      !(forHomeChooser
+        ? homeChooserReady(inspected)
+        : canControlHome(inspected))
+    )
+      throw new Error('home_chooser_not_ready');
+    remember(uuid(), noRoot ? 'no-root' : 'root', true);
     job = {
       operation: operation,
       action: 'install',
@@ -1058,6 +1346,7 @@
       stage: 'submitting',
       edition: noRoot ? 'no-root' : 'root'
     };
+    if (forHomeChooser) job.home_manager = 'home-chooser';
     message = null;
     render();
     var options = {
@@ -1067,7 +1356,9 @@
     if (noRoot) return bridge.startNoRoot(options);
     options.prepareSupervisor = true;
     options.migrate = false;
-    options.activateAfterInstall = true;
+    // Home Chooser mode (#997): install without activating Change Home.
+    if (forHomeChooser) options.homeChooser = true;
+    else options.activateAfterInstall = true;
     return bridge.start(options);
   }
 
@@ -1102,6 +1393,8 @@
           return null;
         inspected = current;
         runtimePreparation = null;
+        // Preparation consent cannot authorize an unknown or changed Home manager.
+        if (!canControlHome(current)) return null;
         return startInstall();
       });
   }
@@ -1141,6 +1434,10 @@
     try {
       if (action === 'install') {
         promise = canPrepareForSetup() ? prepareAndInstall() : startInstall();
+      } else if (action === 'install-home-chooser') {
+        if (canPrepareForSetup() || !homeChooserReady(inspected))
+          throw new Error('home_chooser_not_ready');
+        promise = startInstall(false, true);
       } else if (action === 'no-root-install') {
         if (inspected.state !== 'no_root_ready')
           throw new Error('not_installable');
@@ -1148,19 +1445,20 @@
       } else if (action === 'no-root-resume') {
         if (!job || job.edition !== 'no-root' || job.can_resume !== true)
           throw new Error('not_recoverable');
+        job.can_resume = false;
         promise = bridge.resumeNoRoot(operation);
       } else if (action === 'prepare-runtime') promise = prepareRuntime();
       else if (action === 'activate') promise = bridge.activate();
       else if (action === 'resume') {
         if (!job || job.can_resume !== true) throw new Error('not_recoverable');
-        promise = bridge.resume(operation, job.action);
         job.can_resume = false;
+        promise = bridge.resume(operation, job.action);
       } else promise = bridge.restore();
     } catch (error) {
       busy = false;
       transportFailure = failureCode(error, action);
       if (runtimePreparation === 'running') runtimePreparation = 'unknown';
-      message = 'failed';
+      if (message !== 'setupNotSaved') message = 'failed';
       render();
       return;
     }
@@ -1181,13 +1479,21 @@
           render();
           return;
         }
-        if (action === 'install' || action === 'resume') {
+        if (
+          action === 'install' ||
+          action === 'install-home-chooser' ||
+          action === 'resume'
+        ) {
+          var requested = job;
           job = result.action
             ? result
             : Object.assign(
-                { action: action === 'resume' ? job.action : action },
+                { action: action === 'resume' ? job.action : 'install' },
                 result
               );
+          if (homeChooserInstalled(job)) return refresh();
+          if (homeChooserJob(requested) && !job.home_manager)
+            job.home_manager = 'home-chooser';
           message = null;
           render();
           return;
@@ -1213,7 +1519,8 @@
         if (runtimePreparation === 'running')
           runtimePreparation =
             transportFailure === 'runtime_unconfirmed' ? 'fail' : 'unknown';
-        message = operation ? 'lost' : 'failed';
+        if (message !== 'setupNotSaved')
+          message = operation ? 'lost' : 'failed';
         if (operation) job = job || { state: 'unknown' };
         render();
       }

@@ -1,26 +1,29 @@
 # Migrating existing installations to Home with Ribbon
 
-This development investigation tracks the separate migration required before
-Ribbon can enter the release candidate. Its starting point is the original
-installed updater. On 2026-12-01 the owner selected the desktop installer
-for migration from standalone Root Updater. Acceptance requires preserving
-the existing Root profile and verifying recovery after interruption.
-For the test gen2 No-root installation the owner selected a single
-desktop operation on 2026-11-30. The computer supplies the new System Updater
-and Home with Ribbon together. Successful migration ends when the updated Home and
-Ribbon are healthy. Returning the completed installation to its old
-supervisor and engine is outside support. An interrupted installation must
-still be recoverable. The standalone Root Updater has its own acceptance
-requirements. If ordinary product Recovery offers a saved update, its
-rollback restores that update's Home components and profile. The migrated
-System Updater remains installed.
+This document records the original Ribbon rollout and its C3 acceptance
+evidence. The desktop migration for the archived No-root test build has
+been retired. The current installer cannot start or resume that migration.
+An interrupted test migration needs its original installer and data directory.
+Keep its backup and recovery records together.
+
+The separate offline two-stage experiment is also retired. Its original
+reader, preparation and validation tools were specific to an archived test
+installer. The [current product tests](../../tests/system_updates/test_gen2_public_reservation.py)
+exercise ordinary signed Ribbon updates, profile restoration and offline
+rollback on both editions and both graphics variants. They use the current
+reader and do not require an archived installer.
+
+The standalone Root update is independent. It preserves the existing Root
+profile and supports recovery after interruption. When product Recovery
+offers a saved update, rollback restores that update's Home components and
+profile. The System Updater remains installed.
 
 ## Starting installations
 
 | Starting installation | Desktop migration | Verification |
 | --- | --- | --- |
 | Published standalone Root Updater 0.6.10 and Root Home 0.27.0 | Enable System Updates from the desktop installer, then install the signed Root product through the System Updater. | On the project C3, the preliminary signed update reached Root Home 0.28.0 and Root Updater 0.6.11. The original worker completed, and both the Root and browser profiles matched. [Previous candidate ledger](https://github.com/Razdva122/clean-your-tv-lg-webos/pull/893) |
-| Archived FHD No-root Home 1.22.0 with single-tile System Updater gen2, engine 2.0.0 | Run the desktop gen2 migration. It preserves the profile and updates the supervisor, engine and Home components in one operation. | On C3 the installer resumed after an interruption following profile capture and after an interruption during vendor installation. The latter completed under the original operation with one vendor submission. Home, browser and screensaver profiles matched after reload. [Previous candidate ledger](https://github.com/Razdva122/clean-your-tv-lg-webos/pull/893) |
+| Archived FHD No-root Home 1.22.0 with single-tile System Updater gen2, engine 2.0.0 | The former desktop migration updated the supervisor, engine and Home together. | On C3 the installer resumed after an interruption following profile capture and after an interruption during vendor installation. The latter completed under the original operation with one vendor submission. Home, browser and screensaver profiles matched after reload. [Previous candidate ledger](https://github.com/Razdva122/clean-your-tv-lg-webos/pull/893) |
 
 The gen2 Root and 720p archives below are references for the earlier
 on-TV bridge investigation. The device results in the table cover the
@@ -150,71 +153,35 @@ blocked. No device or release acceptance is recorded here.
   wrong operation ID were rejected. After completed product handoff, the old
   client provides no general engine downgrade. Product rollback alone cannot
   substantiate full migration rollback.
-* Use [the host preflight](../../scripts/check-gen2-migration.py) for two
-  candidate release directories. Supply each signed directory, its intended
-  release tag, an independently recorded bootstrap-envelope SHA-256 and the
-  matching installer bundle. The preflight reads the actual signed
-  manifests and package bytes. It has no TV or publication operations.
-
-```sh
-python3 scripts/check-gen2-migration.py --from-engine 2.0.0 \
-  --bridge "$BRIDGE_DIR" "$BRIDGE_TAG" "$BRIDGE_CATALOG_SHA256" "$BRIDGE_BUNDLE" \
-  --target "$TARGET_DIR" "$TARGET_TAG" "$TARGET_CATALOG_SHA256" "$TARGET_BUNDLE"
-```
 
 ## Prepared second stage for gen2
 
-The offline build uses the archived gen2 installer as the source for A and a
-single-tile Ribbon installer payload for B. The same engine 2.0.1 is in both
-sets. These are development inputs. The two example tag numbers are reserved
-for the local rehearsal and no Git tags or releases were created.
+The offline experiment used the archived gen2 installer for A and a
+single-tile Ribbon installer for B. Both used engine 2.0.1. The tags below
+were local examples. Neither stage was published.
 
 | Stage | Root Home | No-root Home | Helper | Home companion protocol |
 | --- | --- | --- | --- | --- |
 | A, v9000.0.1 | 0.25.0 | 1.22.0 | 0.11.0 | 2 |
 | B, v9000.0.2 | 0.27.0 | 1.23.1 | 0.11.8 | 3, supervisor 1.2.12 or later |
 
-Build both graphics variants with [the preparation script](../../scripts/prepare-gen2-migration.py).
-It checks the predecessor archive digest, its component inventory, the supplied engine
-bundle and the actual companion recipes. The generated `PROVENANCE.json`
-records the source and file digests. For these inputs its SHA-256 is
+The experiment checked the predecessor archive, component inventory,
+engine bundle and companion recipes. The provenance record had SHA-256
 `c5a9578f53bba053c4299ffdff4d49dd134a3348196560882ad1c283ccf3e5e2`.
-
-```sh
-python3 scripts/prepare-gen2-migration.py --predecessor-zip "$GEN2_PREDECESSOR_ZIP" \
-  --target-payload "$SINGLE_TILE_RIBBON_PAYLOAD" --output "$NEW_OUTPUT_DIR" \
-  --bridge-tag v9000.0.1 --target-tag v9000.0.2
-```
-
-The latest release needs the original **signed A envelope** at
-`system-bootstrap-v2.json` for TVs that skip releases. Its four
-`system-update-v2-*.json` files are the independently signed **B product
-feeds**. All URLs inside the envelopes retain the corresponding immutable
-release tag. The preparation script writes unsigned inputs with explicit
-suffixes. The host fixture used disposable keys for both signing roles.
-Release admission would require pinned build inputs, the project's bootstrap
-and product signatures, and verification of the complete release sets and
-their five-file latest layout. The current private System QA workflow signs
-the bootstrap catalog; it does not publish the latest layout or provide the
-four independent B product signatures.
+The proposed feed kept the original signed A catalog alongside four signed
+B product feeds. The host tests used disposable keys for both signing roles.
 
 The local Stage B archive contains nine original inputs and a digest manifest.
 Its size is 132654835 bytes, SHA-256
 `576de71e2713d6c1eb67631c9f5fa5e68b4ec406bd2f6b533d3cbac89b2943b8`.
-Its URLs are bound to the rehearsal tag. A real release needs inputs rebuilt
-for the selected tag before signing.
+Its URLs were bound to the rehearsal tag.
 
-The [product rehearsal](../../scripts/rehearse-gen2-product.py) uses
-the signed fixture feeds and actual bytes from both stages. For each of the
-four variants, compare installed package and companion data after update
-and after product rollback. The disk-backed product manager validates the
-saved profile. For No-root the test also exercises the Helper screensaver
-preference and Stop state through package replacement. The host simulates
-firmware installer events, foreground routing and Home health. In this
-run all four product rollbacks restored the original product data and the
-confirmed engine remained at 2.0.1. The independent browser regression
-covers restoring actual browser storage. C3 still needs visual confirmation
-of the selected wallpaper, layout and screensaver settings.
+The host rehearsal compared the signed product and companion files for all
+four variants after update and offline rollback. The product manager checked
+the saved profile, including No-root Helper screensaver preferences and Stop
+state. It simulated firmware installer events, foreground routing and Home
+health. All four rollbacks restored the original product data and retained
+engine 2.0.1. The rehearsal did not establish visual acceptance on a TV.
 
 ### Historical evidence for withdrawing gen2 M4
 
@@ -242,8 +209,7 @@ returned `Signed update offer changed` before reserving a transaction. The
 original slot and lease remained intact. Signing the same five files with
 release keys would still leave this offer-selection problem.
 
-A [positive control](../../tests/system_updates/test_gen2_public_reservation.py)
-ran the ordinary check and install request on a separately provisioned
+A positive control ran the ordinary check and install request on a separately provisioned
 protocol-3-capable bootstrap with B at its catalog endpoint. It reserved B
 with the selected signed proof, captured profile digest and matching operation
 lease. A changed offer or a competing owner prevented reservation. Transport,
@@ -251,29 +217,16 @@ the installed baseline observation and the worker launch were simulated.
 This identifies the point that a supported on-TV bootstrap upgrade must
 reach. The existing Installer only provisions a fresh installation.
 
-### Current gen2 C3 acceptance (2026-11-30)
+<a id="current-gen2-c3-acceptance-2026-11-30"></a>
 
-The release coordinator owns the device. The selected starting installation
-is pre-popup **No-root gen2 FHD**, with the exact original Home/Helper cache,
-original installation receipts, idle operation owner, and recorded settings.
-The owner and release coordinator retained the original case identifiers.
+### Historical gen2 C3 acceptance (2026-11-30)
 
-The candidate desktop entry is **Maintenance action → Migrate test gen2 to
-Home with Ribbon**. The equivalent console command is
-`cytv migrate-gen2 --edition no-root --connection root-ssh`. Choose the
-original saved TV connection and keep the same desktop build and data
-directory if the computer disconnects. Confirm after the installer has read
-back the settings backup. A successful operation replaces Home, Helper and
-the updater, installs Ribbon and restores the profile. A second invocation
-after completion checks the installation and keeps subsequent owner edits.
-
-Source admission covers the pre-Ribbon No-root single-tile archive at
-`24599b87` in FHD and HD, Home 1.22.0, Helper 0.11.0, tile 1.29.1,
-Screensaver 0.0.7 and System Updater 1.2.11 with engine 2.0.0. It requires
-the saved root SSH identity, existing TV pairing, original verified installation
-and an existing application inspector for the canonical Home. Checking
-identity, package contents and settings precedes removal. A separately
-installed popup on Home 1.23.4 is outside this verified source set.
+The desktop migration targeted the pre-Ribbon No-root single-tile archive
+at `24599b87` in FHD and HD. The project C3 used the FHD build with
+Home 1.22.0, Helper 0.11.0, tile 1.29.1, Screensaver 0.0.7 and System
+Updater 1.2.11 with engine 2.0.0. The computer verified the installation
+and captured the profile before removal. The original owner and release
+coordinator retained the case identifiers below.
 
 Offline verification on 2026-11-30 exercised two interruptions using the
 ordinary desktop installation code. When the simulated vendor connection
@@ -286,8 +239,7 @@ Home in a fresh document for each graphics variant and compared layout,
 hidden cards, language, downloaded theme, personal image bytes, wallpaper
 options and screensaver configuration. TV services in that rehearsal were
 simulated. The source Home package and target profile codecs were taken from
-the archived products. See the [device and interruption tests](../../tests/cytv/test_gen2_pc_device.py)
-and the [profile rehearsal](../../tests/cytv/test_gen2_profile.py).
+the archived products.
 
 During C3 source preparation on Home 1.23.4, desktop build `4df23dd4`
 could reach the running inspector. Its HTTP/1.0 catalog request closed
@@ -319,12 +271,9 @@ response and requires the configuration reply to match every saved setting,
 followed by a fresh Home capture after reload. The archived Chromium rehearsal
 covers both resolutions, a denied write and a changed acknowledged value.
 
-The archived installer cannot read a final cleanup receipt that includes the two
-Ribbon package IDs. For project QA, `scripts/setup-gen2-qa-baseline.py` loads
-the original installer and its verified 638-file payload. Its temporary cleanup
-adapter uses the checked `cleanup_tail.js` from `3286ef3a` and the original
-lifecycle gate. The host checks both hashes. This prepares the M1 fixture and
-does not qualify the generic archived client for this cleanup history.
+The archived installer could not read a final cleanup receipt that included
+the two Ribbon package IDs. The M1 fixture used the archived payload with
+a temporary QA adapter for the newer cleanup receipt.
 
 The macOS arm64 desktop build from `cecd18dd` completed the confirmed
 migration on the project LG C3. The ZIP SHA-256 was
@@ -334,7 +283,7 @@ ownership. The installed Home and Ribbon were 1.23.1, Helper 0.11.8 and
 System Updater 1.2.12 with engine 2.0.1. Comparison of the complete Home,
 browser and screensaver profile after reopening Home matched the M1 capture.
 
-| Case | Current decision |
+| Case | Recorded decision |
 | --- | --- |
 | M1 | Verify the original gen2 installation, exact cached Home and Helper, presence and provenance of any popup, idle operation ownership and captured profile. Passed on the project C3. The prepared archive had no popup. After Home reload, the desktop captured and verified the control profile with a changed order, a hidden card, Russian, Liquid Glass, image quality, dimming at 0.37, a screensaver timeout and clock overlay. The private snapshot stayed with the coordinator. |
 | M2 | Passed on C3 with the identified desktop bundle. The CLI exited successfully and the original migration journal reached complete. |
@@ -342,10 +291,10 @@ browser and screensaver profile after reopening Home matched the M1 capture.
 | M4 | Withdrawn by the owner for completed gen2 migrations. Retain the historical downgrade results above. |
 | M5 | Both interruptions passed on `cecd18dd`. After interruption at prepared the desktop resumed the original operation and target. The first vendor-install rehearsal missed the active request and sent no interruption. On the next run the coordinator observed the matching Home IPK request on the TV before interrupting the Mac client. LG's terminal receipt followed the interruption. Resumption reused the same child operation, target and profile. The observer counted one matching vendor install call. Both child receipts were terminal, the installed files matched and the restored profile matched after reload. |
 
-The coordinator schedules M1–M3 and M5 against an identified desktop build
-after offline interruption checks. M4 is the single withdrawn case. Earlier
-C3 Ribbon overlay tests exercised a different installation path. Of the five selected cases, M1, M2 and M5 passed on the archived FHD installation, M3 failed its routing check, and the owner withdrew M4. No independent case remains untested on this build. Checking **Update
-all** from the migrated Home requires the next compatible signed offer.
+Of the five selected cases, M1, M2 and M5 passed on the archived FHD
+installation, M3 failed its routing check, and the owner withdrew M4.
+No independent case remained untested on this build. Checking **Update
+all** from the migrated Home required the next compatible signed offer.
 
 ### Focused C3 routing retest
 

@@ -35,6 +35,16 @@ class BuildTests(unittest.TestCase):
             self.assertFalse(any(n.startswith('updater/') for n in json.loads((bundle/'infrastructure-paths.json').read_text())))
             plan = json.loads((bundle/'permissions.json').read_text())
             self.assertEqual(permissions(plan),plan)
+            helper = setup.APPS['helper']
+            self.assertNotIn(helper, setup.permission_plan(single_tile=True)['client.json'])
+            self.assertEqual(plan['client.json'][helper], [setup.SERVICE+'.local-data'])
+            self.assertEqual(set(plan['api.json'][setup.SERVICE+'.local-data']),
+                             {setup.SERVICE+'/'+name for name in ('localApps','localInputs','localForeground','localWindows','localPower')})
+            for client, group in ((helper, 'launcher'), (setup.APPS['home'], 'local-data')):
+                invalid = json.loads((bundle/'permissions.json').read_text())
+                invalid['client.json'][client] = [setup.SERVICE+'.'+group]
+                with self.assertRaises(ValueError):
+                    permissions(invalid)
             self.assertEqual(plan['client.json'][setup.TILE],[setup.SERVICE+'.recovery'])
             self.assertNotIn(setup.APPS['root-updater'],plan['client.json'])
             plan['client.json'][setup.TILE]=[setup.SERVICE+'.launcher']
@@ -86,6 +96,65 @@ class BuildTests(unittest.TestCase):
             (state/'code').mkdir()
             with self.assertRaises(FileExistsError):
                 setup.require_unprovisioned(state, cancelled_fence=True)
+
+    def test_standalone_pair_after_verified_product_removal(self):
+        import os
+        import sys
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT/'root-edition'))
+        import installation
+        setup = load('setup')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve()
+            uid = os.getuid()
+            store = installation.Store(path/'installation', uid=uid)
+            ownership = installation.Ownership(store)
+            original, removal, fence, prior = (letter*32 for letter in 'abcd')
+            lease = dict(schema=1, id=fence, owner='clean-removal', stage='verified-clean',
+                         journal='product-'+original+'.json', terminal=False)
+            store.write('operation', lease)
+            clean = dict(schema=1, protocol='clean-removal-v1', operation=original, removal=removal,
+                         lease=prior, final_fence=fence, final_original_lease=prior, state='complete',
+                         stage='verified-clean', current=True, result=dict(removed=True, verified_clean=True,
+                         applications_services_startup_removed=True, private_cleanup_verified=True))
+            roots = (path/'root', path/'root-updater', path/'system')
+            journals = dict(installation.JOURNALS)
+            for key, root in zip(('deploy','root-bootstrap','system-bootstrap'), roots):
+                file, field, finished = journals[key]
+                journals[key] = (root/file.name, field, finished)
+            deploy = installation.Store(roots[0], uid=uid)
+            marker = dict(version=1, app=setup.APPS['root'], stage='cancellation-admitted')
+            deploy.write('deploy', marker)
+            installation.Store(roots[2], uid=uid).write('bootstrap', {'phase':'cancellation-admitted'})
+            def read(file):
+                return installation.Store(file.parent, uid=uid).read(file.stem) if file.is_file() else None
+            def start(pair=True, check=lambda: None):
+                return setup.bootstrap_operation('no-root', False, check, ownership, read, pair_setup=pair)
+            with patch.object(installation, 'JOURNALS', journals):
+                for invalid in (dict(current=False), dict(final_fence=prior), dict(final_original_lease=fence),
+                                dict(operation=removal), dict(state='pending'), dict(result={'verified_clean':True})):
+                    store.write('clean-removal-'+original, dict(clean, **invalid))
+                    with self.assertRaises(installation.Busy), start():
+                        self.fail('unbound removal accepted')
+                store.write('clean-removal-'+original, clean)
+                with self.assertRaises(installation.Busy), start(False):
+                    self.fail('legacy bootstrap accepted')
+                deploy.write('deploy', dict(marker, stage='installing'))
+                with self.assertRaises(installation.Busy), start():
+                    self.fail('active deployment accepted')
+                deploy.write('deploy', marker)
+                def reject():
+                    raise ValueError('baseline mismatch')
+                with self.assertRaisesRegex(ValueError, 'baseline mismatch'), start(check=reject):
+                    self.fail('invalid pair accepted')
+                self.assertEqual(ownership.status(), lease)
+                self.assertTrue(roots[2].exists())
+                with start():
+                    self.assertEqual(ownership.status()['owner'], 'system-bootstrap')
+                    self.assertFalse(any(root.exists() for root in roots))
+                    installation.Store(roots[2], uid=uid).write('bootstrap', {'phase':'complete'})
+                self.assertTrue(ownership.status()['terminal'])
+                self.assertEqual(store.read('clean-removal-'+original), clean)
 
     def test_no_root_system_bootstrap_takes_only_completed_clean_handoff(self):
         import os
@@ -459,14 +528,14 @@ class BuildTests(unittest.TestCase):
                             setup.resume(bundle,state,installed,base,hook,refresh=lambda:None)
                 self.assertFalse(owner.status()['terminal'])
                 (state/'bootstrap.json').write_text('{"phase":"complete"}')
-            self.assertFalse(hook.is_symlink())
+            self.assertTrue(hook.is_symlink())
             self.assertTrue(result['installed'])
             self.assertEqual(json.loads((state/'bootstrap.json').read_text())['phase'],'complete')
             self.assertEqual(json.loads((state/'current-no-root.json').read_text()),manifest)
             self.assertEqual((state/'code/system_updater/core.py').stat().st_mode&0o777,0o600)
-            self.assertFalse(hook.is_symlink())
+            self.assertEqual(hook.readlink(), state/'startup-private.sh')
             self.assertIn(str(state/'run-service'),(base/'services.d'/(setup.SERVICE+'.service')).read_text())
-            self.assertEqual(hook.read_text(),startup_hook.private_content(setup.APP).decode())
+            self.assertEqual(hook.read_bytes(),startup_hook.guarded_content(setup.APP))
             self.assertEqual(mutable.read_text(),'private preferences')
             with self.assertRaises(FileExistsError):setup.provision(bundle,baseline,state=state)
 

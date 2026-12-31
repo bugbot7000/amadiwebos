@@ -19,6 +19,7 @@ from .core import IDENTITIES, SETS, release_set, version
 from .support.package import archive, members, safe_bytes, verify_payload
 from .support.luna import call
 
+LEGACY_NODE_BETA = False
 STATE=Path('/var/lib/clean-your-tv-system-updater')
 ROOT_STATE=Path('/var/lib/clean-your-tv-root')
 ROOT_UPDATER=Path('/var/lib/clean-your-tv-root-updater')
@@ -124,6 +125,10 @@ class Device:
 
     def fetch(self,method,payload=None,binary=False):
         if method not in ('offer','verify','package'):raise ValueError('Invalid verifier operation')
+        if LEGACY_NODE_BETA:
+            proof = payload.get('proof') if isinstance(payload, dict) else None
+            if method != 'verify' or not isinstance(proof, dict) or set(proof) != {'payload', 'signature'}:
+                raise ValueError('Root delivery requires an offline compatibility proof')
         verifier=self.code/'system_updater/policy.js'
         if method=='offer' and (self.state/'engine-state').is_dir():
             from .bootstrap import Bootstrap
@@ -223,6 +228,12 @@ class Device:
         name='root' if candidate['edition']=='root' else 'home'
         component=next(c for c in candidate['components'] if c['name']==name)
         suffix='_720p' if resolution=='1280x720' else ''
+        if LEGACY_NODE_BETA:
+            if (candidate['edition'] != 'root' or candidate.get('runtime') != '0.12.2'
+                    or candidate.get('homeBackend') != 'system-profile'
+                    or candidate.get('resolution') != resolution):
+                raise ValueError('Signed Root runtime or graphics mismatch')
+            suffix = '_node012' + suffix
         expected='https://github.com/Razdva122/clean-your-tv-lg-webos/releases/download/'+candidate['release']+'/'+IDENTITIES[name]+'_'+component['version']+suffix+'_all.ipk'
         if component.get('url')!=expected:raise ValueError('Signed graphics variant mismatch')
 
@@ -329,7 +340,12 @@ class Device:
         if appinfo.get('id')!=app or appinfo.get('version')!=c['version'] or pkg.get('id')!=app or pkg.get('app')!=app or pkg.get('version')!=c['version'] or not isinstance(pkg.get('services'),list) or set(pkg['services'])-services:raise ValueError('Package application identity mismatch')
         if c['name'] in ('home','root','helper'):
             schema = self.product_schema()
-            if appinfo.get('cytvProductGeneration', 1) != schema or schema == 2 and appinfo.get('visible') is not False:
+            if app in ('click.cytv.home', 'click.cytv.helper'):
+                if (schema != 2 or appinfo.get('cytvTwoPackage') is not True
+                        or type(appinfo.get('cytvPairOTA')) is not int or appinfo['cytvPairOTA'] != 1
+                        or 'cytvProductGeneration' in appinfo or appinfo.get('visible', True) is not True):
+                    raise ValueError('Wrong OTA pair package')
+            elif appinfo.get('cytvProductGeneration', 1) != schema or schema == 2 and appinfo.get('visible') is not False:
                 raise ValueError('Wrong product generation in launcher package')
         if c['name'] in ('home','root') and appinfo.get('systemUpdateProtocol')!=1:raise ValueError('Launcher profile/health protocol incompatible')
         if c['name'] in ('home','root') and 'url' in c:
@@ -340,7 +356,9 @@ class Device:
         if c['name'] in ('root', 'home'):
             from .support.package import COMPANIONS, NO_ROOT_COMPANIONS, companion_files
             for app_id in (COMPANIONS if c['name'] == 'root' else NO_ROOT_COMPANIONS):
-                companion_files(files, prefix, app_id)
+                projected = companion_files(files, prefix, app_id)
+                if app == 'click.cytv.home' and projected is not None:
+                    raise ValueError('Standalone Home must not install companion packages')
         return {name:digest(value) for name,value in files.items()}
 
     def prepare(self,candidate,prior):
@@ -351,10 +369,26 @@ class Device:
         for c in prior['components']:self.inspect(self.cache_bytes(c),c)
         required=sum(c['size'] for c in candidate['components'])+128*1024*1024
         if shutil.disk_usage(self.state).free<required:raise ValueError('Insufficient space for complete update and rollback')
+        local = None
+        transaction = self.store.read('transaction')
+        engine = None
+        if transaction and candidate.get('schema') == 2 and (self.state/'engine-state').is_dir():
+            from .bootstrap import Bootstrap, LocalQA
+            engine = Bootstrap(self.state, uid=self.uid).transaction()
+        if transaction and ('localQA' in transaction or
+                            (engine and 'qaStage' in engine and engine['id'] == transaction.get('id'))):
+            if (not engine or 'qaStage' not in engine or engine['id'] != transaction['id']
+                    or transaction.get('localQA') is not True
+                    or engine['phase'] != 'complete' or transaction['phase'] != 'downloading'
+                    or candidate['schema'] != 2 or candidate != transaction['candidate']
+                    or candidate.get('proof') != {'bootstrap': engine['proof'], 'variant': engine['variant']}):
+                raise ValueError('Local QA handoff mismatch')
+            local = LocalQA.bound(engine, self.uid)
         for c in candidate['components']:
             target=self.cached(c)
             if os.path.lexists(target):self.inspect(self.cache_bytes(c),c);continue
-            raw=self.fetch('package',{'proof':candidate['proof'],'name':c['name']},binary=True);self.inspect(raw,c)
+            raw = local.asset(c) if local else self.fetch('package', {'proof': candidate['proof'], 'name': c['name']}, binary=True)
+            self.inspect(raw,c)
             self.atomic(target,raw,0o600,exclusive=True)
         for c in candidate['components']+prior['components']:self.inspect(self.cache_bytes(c),c)
         if candidate['edition']=='no-root':
@@ -675,12 +709,32 @@ class Device:
             p=PurePosixPath(name)
             if p.is_absolute() or '..' in p.parts or str(p)!=name or digest(safe_bytes(self.root_updater/'code'/name,limit=4*1024*1024,uid=self.uid))!=expected:raise ValueError('Root updater integrity failed')
 
+    def observe_root_home(self,identifier):
+        # The installed callback can still be from an older release. Remember
+        # only whether Home was active, never credentials or authority to enable.
+        prior=self.store.read('root-home-observation')
+        if prior and prior['id']==identifier:return
+        try:intent=json.loads(safe_bytes(self.root_state/'persistent-intent.json',limit=16384,uid=self.uid))
+        except FileNotFoundError:intent={}
+        active=intent.get('phase')=='active' and intent.get('enabled') is True
+        self.store.write('root-home-observation',dict(id=identifier,active=active))
+
+    def verify_root_choice(self,tx):
+        if tx['phase']!='suspending':return
+        if self.store.read('root-home-observation')!=dict(id=tx['id'],active=True):return
+        ticket=json.loads(safe_bytes(self.root_state/'update-home-resume.json',limit=16384,uid=self.uid))
+        if ticket.get('transaction')!=tx['id'] or ticket.get('desired') is not True:
+            # Off and emergency recovery always win. Do not invent a resume
+            # ticket or replace components after an ambiguous loss of intent.
+            raise ValueError('Home control changed during update. Check Root Home settings before retrying.')
+
     def suspend(self,tx):
         self.require_normal_root()
         self.check_legacy();self.snapshot_mutable()
         if tx['edition']=='root':
             self._root_integrity();self._guard().reserve(tx['id'],self.root_state,uid=self.uid)
             if self.runtime('suspend-update',tx['id']) not in ('restored','absent'):raise ValueError('Root suspension unconfirmed')
+            self.verify_root_choice(tx)
         else:
             self._pause_renewal(tx);self._suspend_helper(tx)
         self.rpc('luna://com.webos.applicationManager/launch',{'id':'com.webos.app.home'})
@@ -705,6 +759,8 @@ class Device:
         names = ['home-control.json','blocked','ssap-key.json','apps.json']
         if self.product_schema() == 2:
             names += ['stop-generation', 'watchdog', 'control.json', 'screensaver-preference.json']
+        if self.product_schema() == 2 and IDENTITIES['helper'] == 'click.cytv.helper':
+            names.append('standalone-pair.json')
         return [app/name for name in names]+[service/'startup-state.json']+[renewal/name for name in ('settings.json','renewal.json')]
 
     def snapshot_mutable(self):
@@ -714,6 +770,9 @@ class Device:
         for path in self._mutable_paths():
             if not os.path.lexists(path):continue
             raw=safe_bytes(path,limit=1024*1024);info=path.stat()
+            if path.name == 'standalone-pair.json' and (stat.S_IMODE(info.st_mode) != 0o600
+                    or info.st_nlink != 1 or info.st_gid != path.parent.stat().st_gid or len(raw) > 8192):
+                raise ValueError('Unsafe local pairing state')
             if path.name == 'control.json':
                 control = json.loads(raw)
                 if not isinstance(control,dict) or control.get('cmd') != 'stop':

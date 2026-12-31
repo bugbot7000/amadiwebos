@@ -191,7 +191,7 @@ outside those sections keeps its original versions. Run:
 python3 -m unittest discover -s tests/setup -p test_readme_release.py
 ```
 
-Required Linux/macOS setup tests validate the actual README. README-only changes
+Required setup checks validate the actual README on Linux. README-only changes
 select these checks. Before starting platform builds, the full candidate workflow
 also runs the validator from the fetched `origin/main` against the frozen
 candidate's `README.md` and `release-versions.json`. The protected Release policy
@@ -304,6 +304,17 @@ check. The coordinator must verify all of the following against actual packages:
    `scripts/prepare-release.py` against those real packages and that approval.
    Preliminary package preparation and focused tests are sufficient to obtain
    this evidence; do not start a full installer matrix merely to discover this gate.
+   For the first independent click.cytv release, the maintainer selected
+   a separate same-ID baseline. Before dispatch, verify Home 1.29.5 with
+   Helper 0.11.31 on C3, Start, network Home, Stop and LG routing.
+   Use `homebrew.transition.compatibility.verify_baseline` against both
+   original IPKs and the candidate Helper. Pin the observed hashes and
+   evidence in `native/clean-pair-compatibility.json`. Never use the
+   historical approval for this pair. Before final acceptance require
+   signed update and rollback of the entire pair on the selected build.
+   Record the run and attempt, package hashes, layout, preferences, routing
+   and pairing for both legs in `release-plan.json` under
+   `clean_pair_acceptance`. The legacy path retains its existing check.
 3. Build the actual System Updater Engine archive from the candidate installer
    payload. Compare its version and digest with the last published engine using
    `verify_engine_transition` from `scripts/prepare-release.py`. Shared support
@@ -344,7 +355,7 @@ Then explicitly start the full candidate:
 gh workflow run cytv.yml --ref release/next -f full_candidate=true
 ```
 
-This runs the complete Linux/macOS suite, browser matrix, ARM Python checks,
+This runs the complete shared suite on Linux, native macOS checks on both desktop builders, the browser matrix, ARM Python checks,
 Android and all four desktop builds. Browser validation runs alongside runtime
 tests. Ordinary pushes do not start installer builds or cancel this run. The
 release PR stays draft until actual acceptance is recorded. A new product input
@@ -445,10 +456,15 @@ release version. A final plan looks like:
 }
 ```
 
-The required **Release policy** status is produced by a trusted
-`pull_request_target` workflow executing policy from `main`. Feature PRs receive a separate **Integration policy** status, so their checks
-cannot satisfy the release gate on another PR with the same SHA. Candidate commits
-are fetched and read as data; their scripts are never executed by this workflow.
+The required **Release policy** status is produced by the trusted workflow on
+`main`. PR changes trigger an unprivileged signal workflow. The policy runs on
+`workflow_run` and resolves the current PR through the GitHub API using the
+signal's source repository, branch and head SHA. Feature PRs receive a separate
+**Integration policy** status so it cannot satisfy the release gate on another
+PR with the same SHA. The policy reads candidate commits as data and executes
+only the validator from `main`. For an existing PR, manually run **Release PR
+policy** from `main` with its `pr_number`. This refreshes the status without
+rebuilding artifacts.
 It rejects:
 
 - A PR to `main` from any branch other than this repository's `release/next`.
@@ -557,6 +573,13 @@ whose failure would change the release decision. Keep one short candidate table:
   related cases instead of reinstalling once per issue. Keep independent recovery
   readiness before any device change; exercising destructive fault/failsafe cases
   is selected only when their mechanisms or preconditions are affected.
+- For each proposed owner action, record the affected change or observed
+  failure, the risk and the evidence still missing after agent checks.
+  Follow [device check selection](development/TV-DEVELOPMENT.md#select-device-checks-and-owner-actions).
+  For example, verify a scrolling title fix with focus, pointer and layout
+  observations on the launcher. If the updater suspended Home, verify its
+  return with network HOME. Neither observation requires a volume test.
+  Preserve authorization, recovery readiness and any required owner presence.
 - Record why unrelated cases are **not selected for this regression pass**.
   Keep their historical observations and limitations, without calling them passes
   on new artifacts. An existing unresolved release-blocking failure stays a gate;
@@ -673,8 +696,8 @@ artifact digest/size, the successful originating job, current attempt/latest
 relevant evidence and the actual tested tree through GitHub data. A completed
 failed full candidate may supply its successful jobs only when the latest
 candidate's corresponding job is also green; scope/full-release markers and
-exact workflow/ref are required. Desktop host tests retain separate platform
-units; package assembly and installed-package checks always execute. Fork PRs
+exact workflow/ref are required. Linux and Windows desktop host tests retain separate platform
+units. Native Mac tests run fresh on the build hosts. Package assembly and installed-package checks always execute. Fork PRs
 and explicit reruns execute fresh. API/artifact failures fall back to tests; no
 reused unit is re-attested. Old cache markers cannot supply new receipts, and
 changing the workflow/helper remains a guarded source change.
@@ -694,7 +717,17 @@ release PR, included implementation PRs, their issues and delivered summaries.
 The asset is included in checksums. Notification scope comes from this frozen
 inventory, not from later edits to PR descriptions.
 
-After successful publication and final verification, automation comments on
+During the first ten minutes after merge, keep normal publication progress
+on the release PR. The release coordinator checks for failures immediately
+and rechecks publication at the deadline before posting a delay notice.
+Follow the [issue update rules](../AGENTS.md#required-updates-when-a-release-candidate-merges)
+for failures, delays and confirmation requests. The ten-minute window does
+not delay verified shipping notices.
+
+After successful publication and final verification, a separate follow-up job
+starts the next cycle and sends shipping notices. GitHub’s `release-signing`
+environment reports the signing and publication job. Follow-up failures appear
+in the follow-up job. The automation comments on
 every included implementation PR, every listed issue and the release PR. A
 shared issue receives one comment listing all of its delivered changes.
 Excluded PRs receive no shipping notice. Notices describe the delivered portion
@@ -796,22 +829,29 @@ physical-device follow-up and the mandatory final signed-artifact upgrade checks
 
 ## Homebrew Installer candidate and promotion gate
 
-The CYTV Installer for already-rooted TVs remains **unreleased**. Its independent
-installer version and embedded product versions must be recorded separately. Review
-[Homebrew packaging and exact CLI](../homebrew/README.md) and the
-[acceptance matrix and persistent-state inventory](development/HOMEBREW-INSTALL-ACCEPTANCE.md).
-All physical rows and meaningful human review remain pending; current coding and
-reviews were AI-assisted. No catalog submission or public availability follows
-from passing CI. Do not copy historical C3 evidence onto this path.
+For the first shared-pair release, the maintainer chose to pin all fourteen
+[catalog hashes](../homebrew/catalog-candidate.json) before dispatch. The
+full Homebrew job checks the exact files. After signed update and rollback,
+test both Setup packages on a clean C3. Record explicit human review and
+hardware results in `release-plan.json` under `homebrew_acceptance`, with
+`build` set to the pinned run and attempt, `sha256` equal to the full pinned
+inventory, `approved`, `root_setup` and `no_root_setup` true only after
+confirmation, and nonempty `human_review` and `hardware_acceptance` records.
+A changed digest requires a new build. Changing the selected run or attempt
+clears both clean acceptance records. Assembly and publication refuse
+missing or mismatched approval. Preserve the previous catalog until delivery.
 
-`homebrew/release.json` is deliberately absent, so public promotion is disabled.
-An unaccepted or stale-record Homebrew candidate CI job is optional. A later
-accepted record selects its originating project release, independent nondevelopment
-installer version, exact IPK and serialized manifest hashes, frozen original URLs,
-and genuine hardware/human evidence. Selected promotion requires the successful
-trusted workflow and Homebrew job. Signing/publication compare sourceApproval to
-the immutable committed source record; BUILD-INFO alone cannot grant approval.
+For earlier clean installations, [catalog approval](../homebrew/catalog-release.json)
+pins both short catalogs and four IPKs to the reviewed release. Require a
+human review, TV evidence, the full homebrew-catalogs job and independent
+Mac desktop parity with the matching installer identity. Assembly checks
+the build source and exact bytes. Signing and publication read the approval
+from the release commit and verify the four assets and checksums again.
+Deploy the matching get and ipk directories together only after verifying
+the public release downloads. Later releases retain the original URLs until
+a new approval selects replacement bytes. See the [acceptance matrix](development/HOMEBREW-INSTALL-ACCEPTANCE.md).
 
+The original Root Setup uses a separate record in `homebrew/release.json`.
 Unrelated later product releases carry the previously approved Installer bytes
 and metadata unchanged, including its original immutable IPK URL and honest older
 embedded versions. They do not rebuild or adopt orphan assets. Rebuild and record
@@ -829,9 +869,22 @@ create a release, move a channel, upload release assets or approve a Helper
 transition. Normal stable signing/publication still runs only from `main` with
 its complete release/No-root compatibility gates.
 
-After a complete successful `cytv.yml` build from this repository's `release/next`,
-run the signing workflow on `release/next` with `publish=false`, the exact tag and
-its build run ID:
+For **Ribbon protocol 3**, pin the full build and follow
+[Sign a pinned candidate catalog](development/SYSTEM-SELF-UPDATE.md#sign-a-pinned-candidate-catalog)
+with `system_candidate_qa=true` and `publish=false`. The Root-only command
+below cannot sign that desktop payload. Only the preliminary direct TV route
+supports Root-only Ribbon feedback. Its results cannot certify a full build.
+
+Before any device update, compare the authenticated catalog schema and
+component set with the installed baseline. The standard desktop build targets
+generation 1 (Root, Root Updater and infrastructure). A single-tile generation
+2 installation has Root and infrastructure only. Signing the desktop catalog
+does not make it compatible with generation 2. Stop on mismatch. Never
+change the generation marker or substitute a Homebrew reference artifact.
+
+For **protocols 1 and 2**, after a complete successful `cytv.yml` build from
+this repository's `release/next`, run the Root-only signing workflow on
+`release/next` with `publish=false`, the exact tag and its build run ID:
 
 ```sh
 gh workflow run publish-release.yml --ref release/next \

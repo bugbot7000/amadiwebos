@@ -1,11 +1,7 @@
 'use strict';
 const native = typeof window.CYTV !== 'undefined';
 function editionName() {
-  return rootVariant
-    ? 'Root Beta (Node.js 0.12.2)'
-    : edition === 'root'
-      ? 'Root'
-      : 'No-root';
+  return edition === 'root' ? 'Root' : 'No-root';
 }
 function resolveLanguage(tag) {
   const parts = String(tag).replace(/_/g, '-').toLowerCase().split('-'),
@@ -525,11 +521,10 @@ function progress() {
 }
 function resultState() {
   const setup = checks.has('packages');
-  const verified =
-    setup &&
-    ['packages', 'startup', 'home-button'].every(
-      (key) => checks.get(key)?.status === 'pass'
-    );
+  const installed =
+    checks.get('packages')?.status === 'pass' &&
+    checks.get('startup')?.status === 'pass';
+  const verified = installed && checks.get('home-button')?.status === 'pass';
   const ok = resultCode === 0 && !hadError;
   const recovered =
     ok &&
@@ -552,6 +547,7 @@ function resultState() {
     (restartNeeded() || recoveryPlan?.waiting === true);
   return {
     setup,
+    installed,
     verified,
     ok,
     recovered,
@@ -649,6 +645,9 @@ function result() {
       ? `<details class="log"><summary>${icon('file')}${esc(draft.title)}</summary><pre>${esc(draft.body)}</pre></details>`
       : '',
     logBlock(),
+    installHelp && state.installed
+      ? `<a class="github-star" href="https://github.com/Razdva122/clean-your-tv-lg-webos"><span aria-hidden="true">&starf;</span> ${esc(t('githubStar'))}&nbsp;<span aria-hidden="true">&nearr;</span></a>`
+      : '',
     `<footer class="bottom">${resultActions(state)}</footer>`
   ].join('');
 }

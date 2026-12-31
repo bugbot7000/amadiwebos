@@ -1,5 +1,25 @@
 # Release history and device evidence
 
+- [Candidate #1304 verification, 2026-12-29](2026-12-29-candidate-1304-verification.md) covers the Helper transition and selected TV cases.
+- [Standalone No-root pairing, 2026-12-29](2026-12-29-issue1302-standalone-pairing.md) compares factory storage APIs and catalog requirements.
+- [Candidate #1300 verification, 2026-12-29](2026-12-29-candidate-1300-verification.md) covers the clean Homebrew packages.
+- [Candidate #1293 verification, 2026-12-29](2026-12-29-candidate-1293-verification.md) covers the dock grid, Setup descriptions and legacy Pages.
+- [W17M recovery activity callback, 2026-12-28](2026-12-28-issue410-activity-callback.md) records the #410 legacy Activity Manager callback denial, the service adoption gap and the pending owner acceptance.
+- [Candidate #1267 verification, 2026-12-28](2026-12-28-candidate-1267-verification.md) records the Helper compatibility check and pending final artifact cases.
+- [No-root Home on webOS 5.6.2, 2026-12-26](2026-12-26-issue1179-home.md) compares physical input, boot and wake event sequences with the published Helper.
+- [G6 No-root Home and Helper, 2026-12-26](2026-12-26-issue1182-g6-helper.md) covers delayed launch replies, tuner exit and the remaining device checks.
+- [G6 Magic Remote and Live TV, 2026-12-25](2026-12-25-issue1182-g6-remote.md) compares the published No-root Helper with the development controller on the W26O runtime.
+- [No-root Helper cleanup on 03.53.46, 2026-12-25](2026-12-25-issue1167-helper-cleanup.md) compares relay cleanup timing on the factory ARM Node runtime.
+- [Candidate #1193 verification, 2026-12-24](2026-12-24-candidate-1193-verification.md) records integration checks, open device cases and limits on reuse.
+- [No-root Ribbon reinstall on 05.40.97, 2026-12-24](2026-12-24-no-root-ribbon-reinstall.md) compares the reported package rejections with an offline firmware replay.
+
+- [C1 cold boot and G6 streaming shortcuts, 2026-12-17](2026-12-17-c1-boot-g6-shortcuts.md) covers guarded Root startup and No-root popup dismissal.
+- [Home after standby, 2026-12-17](2026-12-17-home-standby.md) separates No-root presentation, Root shutdown evidence and C1 supervision failures.
+- [Home and installer product review, 2026-12-17](2026-12-17-product-review.md) covers the 30-day issue sample, alternatives, development scope and outcome measures.
+- [W17M Root Beta installation and removal, 2026-12-17](2026-12-17-issue410-root-cycle.md) records the #410 scratch directory, package subscriptions and recovery service checks.
+
+- [No-root IR Home from an app, 2026-12-16](2026-12-16-issue1084-ir-handoff.md) covers a late LG foreground update and the first popup activation in #1084.
+- [No-root popup sizing, 2026-12-15](2026-12-15-issue1096-popup.md) covers W22L factory scaling, the Wayland output probe and the remaining HD device checks.
 - [LG 49UF8507-ZB No-root removal and Home, 2026-12-06](2026-12-06-issue985-no-root.md) records the stock opkg failure, recovery test and Home replay.
 - [No-root IR Home timing and window recovery, 2026-12-05](2026-12-05-issue970-ir-home.md) records the C6 report, offline verification and remaining device checks.
 - [LG 65SK8000PLB Root Home preflight, 2026-12-05](2026-12-05-issue964-root-home.md) records the exact firmware replay and installer draft correction.

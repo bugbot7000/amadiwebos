@@ -44,6 +44,27 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(self.b.current_executable(), '/usr/bin/python3')
         with self.assertRaises(ValueError): self.b.launcher_bytes('/tmp/evil')
 
+    def test_inventory_reads_allocate_for_the_open_file_and_detect_length_changes(self):
+        executable = self.managed()
+        original = os.fdopen
+        sizes = []
+        def watch(fd, mode):
+            stream = original(fd, mode)
+            read = stream.read
+            def bounded(size):
+                sizes.append(size)
+                return read(size)
+            stream.read = bounded
+            return stream
+        with patch.object(os, 'fdopen', side_effect=watch):
+            self.assertEqual(self.b._read(executable, 256*1024*1024), b'python binary')
+        self.assertEqual(sizes, [len(b'python binary')+1])
+        for delta in (-1, 1):
+            info = list(executable.stat())
+            info[6] += delta
+            with patch.object(os, 'fstat', return_value=os.stat_result(info)), self.assertRaises(ValueError):
+                self.b._read(executable)
+
     def test_legacy_state_remains_system_python_without_writes(self):
         self.assertEqual(self.b.verify_binding(self.state), '/usr/bin/python3')
         self.assertEqual(self.b.install_launcher(self.state, self.write), '/usr/bin/python3')
@@ -59,6 +80,33 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(self.b.command(self.state), str(launcher))
         (executable.parents[1]/'lib/stdlib.py').write_bytes(b'corrupt')
         with self.assertRaises(ValueError): self.b.verify_binding(self.state)
+
+    @unittest.skipUnless(os.name == 'posix', 'shell launcher required')
+    def test_launcher_prevents_bytecode_and_direct_import_invalidates_inventory(self):
+        import shlex
+        import subprocess
+        host = sys.executable
+        executable = self.managed()
+        slot = executable.parents[1]
+        executable.write_text('#!/bin/sh\nexec '+shlex.quote(host)+' "$@"\n')
+        module = slot/'lib/stdlib.py'
+        module.write_text('value = 1\n')
+        inventory = slot/'.cytv-runtime.json'
+        data = json.loads(inventory.read_bytes())
+        for path in (executable, module):
+            data['files'][str(path.relative_to(slot))] = hashlib.sha256(path.read_bytes()).hexdigest()
+        inventory.write_text(json.dumps(data))
+        self.b.install_launcher(self.state, self.write)
+        args = ['-S', '-c', 'import stdlib; assert stdlib.value == 1']
+        env = {k:v for k,v in os.environ.items() if not k.startswith('PYTHON')}
+        subprocess.run([self.b.command(self.state), *args], cwd=module.parent, env=env, check=True)
+        self.b.verify_binding(self.state)
+        subprocess.run([str(executable), *args], cwd=module.parent, env=env, check=True)
+        cache = list((module.parent/'__pycache__').glob('stdlib.*.pyc'))
+        self.assertEqual(len(cache), 1)
+        with self.assertRaisesRegex(ValueError, 'Unexpected Python runtime inventory'):
+            self.b.verify_binding(self.state)
+        self.assertTrue(cache[0].is_file())
 
     def test_foreign_launcher_is_never_adopted(self):
         self.managed(); (self.state/'python-launcher').write_bytes(b'foreign')

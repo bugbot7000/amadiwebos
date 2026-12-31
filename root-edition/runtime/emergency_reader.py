@@ -47,6 +47,24 @@ class InputChannels:
                 continue
         raise BlockingIOError
 
+    def discover_missing(self):
+        # Never replace an active descriptor here. Its queue and any partial
+        # gesture belong to that instance until the normal loss protocol runs.
+        try:
+            candidate = open_remote()
+        except InputUnavailable:
+            return False
+        try:
+            added = candidate.devices.keys() - self.devices.keys()
+            for name in added:
+                source = candidate.devices[name]
+                if any(button_state(name, source)):
+                    raise ValueError('New emergency input has a held key')
+                self.devices[name] = candidate.devices.pop(name)
+            return bool(added)
+        finally:
+            candidate.close()
+
     def close(self):
         devices, self.devices = self.devices, {}
         for source in devices.values():
@@ -70,10 +88,23 @@ def read_remote(remote):
     return remote, os.read(remote, EVENT.size * 64)
 
 
-def pressed_keys(remote):
+def button_state(name, source):
+    bits = query(source, 0x18, 256)
+    if name == NAME:
+        # Magic Remote cursor-show is a notification, as in TripleHome.
+        # Filter before combining channels so no IR bit is ever cleared.
+        bits[1198 // 8] &= ~(1 << (1198 % 8))
+    return bits
+
+
+def pressed_keys(remote, *, held_channels=None):
     result = bytearray(256)
-    for source in input_fds(remote):
-        for index, value in enumerate(query(source, 0x18, 256)):
+    sources = remote.devices.items() if isinstance(remote, InputChannels) else ((None, remote),)
+    for name, source in sources:
+        bits = button_state(name, source)
+        if held_channels is not None and name in NAMES and any(bits):
+            held_channels.append('magic' if name == NAME else 'ir')
+        for index, value in enumerate(bits):
             result[index] |= value
     return result
 
@@ -149,9 +180,10 @@ def observe(fd, health, keys_released, *, report_device_gone=False, reconnect_on
         if os.write(health, data) != len(data): raise RuntimeError('Short health write')
     transaction = os.environ.get('CYTV_INPUT_TRANSACTION', '')
 
-    def report(phase, reason, error=None):
+    def report(phase, reason, error=None, *, event='input-observer-fault', channel=None):
         # Fixed codes only: no key history, device paths or private input data.
-        record = {'event':'input-observer-fault', 'phase':phase, 'reason':reason}
+        record = {'event':event, 'phase':phase, 'reason':reason}
+        if channel is not None: record['channel'] = channel
         if error is not None: record['errno'] = error.errno
         if 0 < len(transaction) <= 128 and all(32 < ord(c) < 127 for c in transaction):
             mode = ('profile-rescan' if recover_profile_input or boot_wait else
@@ -169,13 +201,33 @@ def observe(fd, health, keys_released, *, report_device_gone=False, reconnect_on
     def stamp():
         return time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1_000_000
 
-    last_wait = None
-    def waiting():
-        nonlocal last_wait
+    last_wait = wait_started = None
+    # Trace only the first prolonged wait and its first recheck per reader.
+    wait_trace = None
+
+    def progress(reason):
+        nonlocal wait_trace
+        wait_trace = reason
+        report('rescan', reason, event='input-observer-progress')
+
+    def waiting(reason=None, held_channels=None):
+        nonlocal last_wait, wait_started, wait_trace
         now = time.monotonic()
+        if last_wait is None:
+            wait_started = now
         if last_wait is None or now - last_wait >= .5:
             send(('WAIT %d' % stamp()).encode('ascii'))
             last_wait = now
+            if wait_trace == 'check_sent':
+                progress('wait_sent')
+            # Report a sampled reason once per profile reader, after sending
+            # the heartbeat. A WAIT must never authorize the active route.
+            if recover_profile_input and reason and wait_trace is None and now - wait_started >= 5:
+                wait_trace = 'waiting'
+                channel = None
+                if held_channels:
+                    channel = 'both' if len(held_channels) == 2 else held_channels[0]
+                report('rescan', reason, event='input-observer-wait', channel=channel)
 
     validation_stamp = None
     def reconnect(deadline):
@@ -224,7 +276,7 @@ def observe(fd, health, keys_released, *, report_device_gone=False, reconnect_on
             finally:
                 if replacement is not None: close_remote(replacement)
             if persistent:
-                waiting()  # A completed scan found no usable remote.
+                waiting('input_unavailable')
                 time.sleep(.5)
             else:
                 time.sleep(min(.02, max(0, deadline - time.monotonic())))
@@ -278,9 +330,18 @@ def observe(fd, health, keys_released, *, report_device_gone=False, reconnect_on
             monitor(True)
             return False
         release_deadline = time.monotonic() + .75
+        # A settings activation can start while the user still holds Enter
+        # or OK. Give only that selection key one more release interval.
+        allow_confirm = wait_input and not wait_at_start
         while not keys_released():
             remaining = release_deadline - time.monotonic()
-            if remaining <= 0: lost('startup', 'keys_held'); return False
+            if remaining <= 0:
+                if not allow_confirm or int.from_bytes(pressed_keys(fd), 'little') not in (1 << 28, 1 << 352):
+                    lost('startup', 'keys_held')
+                    return False
+                allow_confirm = False
+                release_deadline += .75
+                continue
             time.sleep(min(.02, remaining))
             if not drain(False): return False
         send(b'READY')
@@ -292,6 +353,7 @@ def observe(fd, health, keys_released, *, report_device_gone=False, reconnect_on
         last_heartbeat = time.monotonic() if recheck_input else None
         last_recovery_home = None
         offered_at = None
+        next_scan = time.monotonic() + .5 if isinstance(fd, InputChannels) else None
         while True:
             reconnect_deadline = None
             # A scheduler gap may have expired the route even with a live descriptor.
@@ -304,6 +366,18 @@ def observe(fd, health, keys_released, *, report_device_gone=False, reconnect_on
                 awaiting_recheck = True
                 last_recovery_home = None
                 offered_at = None
+            if (next_scan is not None and len(fd.devices) < len(NAMES)
+                    and time.monotonic() >= next_scan):
+                next_scan = time.monotonic() + .5
+                try:
+                    fd.discover_missing()
+                except (OSError, ValueError) as exc:
+                    # An optional node can vanish during capability/key queries.
+                    # Drain the owned streams below before any heartbeat. Their
+                    # own ENODEV still requires the normal replacement protocol.
+                    if not isinstance(exc, OSError) or exc.errno != errno.ENODEV:
+                        lost('active', 'new_channel_unverified')
+                        return
             reopened = False
             select.select(input_fds(fd), [], [], .1)
             for _ in range(64):
@@ -393,8 +467,9 @@ def observe(fd, health, keys_released, *, report_device_gone=False, reconnect_on
                     if persistent or validation_stamp is None or stamp() - validation_stamp >= 250:
                         try:
                             require_emergency_keys(fd)
-                            if any(pressed_keys(fd)):
-                                if persistent: waiting()
+                            held = [] if recover_profile_input and wait_trace is None else None
+                            if any(pressed_keys(fd, held_channels=held)):
+                                if persistent: waiting('keys_held', held)
                                 continue
                         except OSError as exc:
                             if exc.errno not in DISCONNECTED: raise
@@ -407,6 +482,8 @@ def observe(fd, health, keys_released, *, report_device_gone=False, reconnect_on
                             continue
                         validation_stamp = stamp()
                     send(('CHECK %d' % validation_stamp).encode('ascii'))
+                    if wait_trace == 'waiting':
+                        progress('check_sent')
                     # The guardian may accept CHECK before its acknowledgement is
                     # visible. A subsequent loss must revoke immediately again.
                     last_wait = None
@@ -420,6 +497,8 @@ def observe(fd, health, keys_released, *, report_device_gone=False, reconnect_on
                     continue
                 else:
                     send(b'PING')
+                    if wait_trace == 'check_sent':
+                        progress('ping_sent')
                 last_heartbeat = now
             else:
                 send(b'PING')

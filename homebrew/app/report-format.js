@@ -4,8 +4,7 @@
   else root.CYTVHomebrewReport = factory();
 })(this, function () {
   'use strict';
-  var base =
-      'https://razdva122.github.io/clean-your-tv-lg-webos/support/homebrew/',
+  var base = 'https://cytv.click/support/homebrew/',
     maxFragment = 1400,
     own = Object.prototype.hasOwnProperty,
     sources = ['setup', 'recovery'],
@@ -55,6 +54,7 @@
       'update_service_unavailable',
       'no-root-prerequisites',
       'no-root-payload-invalid',
+      'existing-installation',
       'root-admission-changed',
       'original-worker-interrupted',
       'original-work-unverified',

@@ -257,22 +257,40 @@ class BuildAssetsTests(unittest.TestCase):
     def test_release_metadata_rejects_old_embedded_versions(self):
         import json
         import tempfile
-        from cytv import package, __version__
-        build = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/build-cytv.py'))
+        from cytv import package
+        checkout = Path(__file__).resolve().parents[2]
+        build = runpy.run_path(str(checkout / 'scripts/build-cytv.py'))
+        versions = json.loads((checkout / 'release-versions.json').read_bytes())
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp); (root/'root').mkdir(); (root/'root-720p').mkdir()
-            versions={'cytv':__version__,'home':'1.3.0','helper':'0.6.14','root':'0.1.2'}
-            for filename,app,service,version in [('launcher.ipk','com.gathin.tvhome','com.gathin.tvhome.renewal',versions['home']),('helper.ipk','com.local.nativehome','com.local.nativehome.service',versions['helper']),('root/root.ipk',package.ROOT_APP,package.ROOT_APP+'.service',versions['root'])]:
-                files={f'usr/palm/applications/{app}/appinfo.json':json.dumps({'id':app,'version':version,'resolution':'1920x1080'}).encode(),f'usr/palm/services/{service}/package.json':json.dumps({'version':version}).encode()}
-                (root/filename).write_bytes(package.ipk(app,version,files))
-            (root/'root/bundle.json').write_text('{"package":"root.ipk"}')
-            (root/'root/release.json').write_text('{"version":"0.1.2"}')
-            for original,target,app in [('launcher.ipk','launcher-720p.ipk','com.gathin.tvhome'),('root/root.ipk','root-720p/root.ipk',package.ROOT_APP)]:
-                files=package.data_files((root/original).read_bytes());name='usr/palm/applications/'+app+'/appinfo.json'
-                info=json.loads(files[name]);info['resolution']='1280x720';files[name]=json.dumps(info).encode()
-                (root/target).write_bytes(package.ipk(app,info['version'],files))
-            for name in ('bundle.json','release.json'):(root/'root-720p'/name).write_bytes((root/'root'/name).read_bytes())
-            build['verify_release_versions'](root,versions)
+            root = Path(tmp).resolve()
+            def write_app(name, app, service, version, resolution):
+                files = {
+                    f'usr/palm/applications/{app}/appinfo.json': json.dumps(
+                        dict(id=app, version=version, resolution=resolution)).encode(),
+                    f'usr/palm/services/{service}/package.json': json.dumps(dict(version=version)).encode(),
+                }
+                (root / name).write_bytes(package.ipk(app, version, files))
+
+            # The verifier checks the signed-delivery policy and the updater
+            # inventories even when testing a change to the Helper version.
+            arm = runpy.run_path(str(checkout / 'root-edition/tests/test_c1_gate_bundle.py'))['static_arm']()
+            guard = root / 'guard'
+            guard.write_bytes(arm)
+            build_root = runpy.run_path(str(checkout / 'root-edition/build.py'))['build']
+            for resolution, paths in build['GRAPHICS'].items():
+                write_app(paths['launcher'], 'com.gathin.tvhome', 'com.gathin.tvhome.renewal', versions['home'], resolution)
+                build_root(root / paths['root'], version=versions['root'], resolution=resolution)
+            build['stage_keyfilter_variants'](root, versions['root'], guard)
+            runpy.run_path(str(checkout / 'root-edition/build_updater.py'))['build'](root / 'root-updater')
+            runpy.run_path(str(checkout / 'system-updater/build.py'))['build'](root / 'system-updater')
+            write_app('helper.ipk', 'com.local.nativehome', 'com.local.nativehome.service', versions['helper'], '1920x1080')
+            inventory = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                         for p in root.rglob('*') if p.is_file()}
+            manifest = dict(schema=1, files=inventory, graphics=build['GRAPHICS'], root_backends=build['ROOT_BACKENDS'])
+            (root / 'payload.json').write_text(json.dumps(manifest))
+            build['verify_release_versions'](root, versions)
+            with self.assertRaisesRegex(ValueError, 'Updater version'):
+                build['verify_release_versions'](root, dict(versions, updater='0.0.0'))
             helper_path = root / 'helper.ipk'
             original_helper = helper_path.read_bytes()
             for name in ('usr/palm/applications/com.local.nativehome/appinfo.json',
@@ -284,33 +302,19 @@ class BuildAssetsTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'application/service version'):
                     build['verify_release_versions'](root, versions)
             helper_path.write_bytes(original_helper)
-            versions['root']='0.0.1'
-            with self.assertRaisesRegex(ValueError,'version'):
-                build['verify_release_versions'](root,versions)
+            with self.assertRaisesRegex(ValueError, 'version'):
+                build['verify_release_versions'](root, dict(versions, root='0.0.0'))
 
-    def test_published_helper_baseline_is_pinned_and_future_versions_build_from_source(self):
-        import tempfile
+    def test_installer_refuses_a_helper_version_different_from_the_source(self):
         from unittest.mock import patch
+        import tempfile
         root = Path(__file__).resolve().parents[2]
         build = runpy.run_path(str(root / 'scripts/build-cytv.py'))
-        self.assertIn('helper_baseline', build, 'Published Helper bytes are not preserved')
-        baseline = build['helper_baseline']
-        published = root / 'native/published/com.local.nativehome_0.6.16_arm.ipk'
-        self.assertEqual(baseline('0.6.16'), published.read_bytes())
-        self.assertEqual(baseline('0.6.17'), (root / 'native/published/com.local.nativehome_0.6.17_arm.ipk').read_bytes())
-        current = baseline('0.6.19')
-        self.assertIsNotNone(current, 'Keep the exact published 0.6.19 package')
-        self.assertEqual(hashlib.sha256(current).hexdigest(), '52510c9115a518a05849f6618516b41886aea54b7f74ea4763ffeeaf63c03e7b')
-        self.assertIsNone(baseline('0.6.20'))
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = Path(directory) / 'native/published' / published.name
-            fixture.parent.mkdir(parents=True)
-            fixture.write_bytes(published.read_bytes() + b'corruption')
-            with patch.dict(baseline.__globals__, ROOT=Path(directory)):
-                with self.assertRaisesRegex(ValueError, 'hash'):
-                    baseline('0.6.16')
-            current_fixture = fixture.with_name('com.local.nativehome_0.6.19_arm.ipk')
-            current_fixture.write_bytes(current + b'corruption')
-            with patch.dict(baseline.__globals__, ROOT=Path(directory)):
-                with self.assertRaisesRegex(ValueError, 'hash'):
-                    baseline('0.6.19')
+        with tempfile.TemporaryDirectory() as tmp, patch(
+                'scripts.screensaver_package.build', side_effect=AssertionError('Reached the next package')):
+            work = Path(tmp)
+            for version in ('0.6.16', '0.6.17', '0.6.19'):
+                with self.subTest(version=version):
+                    with self.assertRaisesRegex(ValueError, 'Helper source version'):
+                        build['stage_no_root_packages'](work, work, {'helper': version}, scratch=work)
+                    self.assertFalse((work / 'helper.ipk').exists())

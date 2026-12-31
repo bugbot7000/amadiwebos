@@ -21,9 +21,9 @@ LG screens or obtain root access.
 
 <a id="browser-preview"></a>
 
-[Project website](https://razdva122.github.io/clean-your-tv-lg-webos/) ·
-[Try the browser demo](https://razdva122.github.io/clean-your-tv-lg-webos/demo/) ·
-[Installation guide](docs/INSTALL.md) · [Help and recovery](docs/RECOVERY.md)
+[Project website](https://cytv.click/) ·
+[Try the browser demo](https://cytv.click/demo/) ·
+[Installation guide](docs/INSTALL.md) · [Homebrew Channel](#install-with-homebrew-channel) · [Help and recovery](docs/RECOVERY.md)
 
 ![Classic menu with reference app icons](docs/launcher-classic.jpg)
 
@@ -40,9 +40,9 @@ Manage them in **Settings → Themes** on your TV.
 
 Ribbon wallpaper video: **Xecutioner** · non-commercial use with attribution.
 
-Select and confirm **Ribbon** in **Settings → Themes**. On supported TVs, press Home in a compatible app or on a compatible HDMI input to show the strip over the current picture. Press Back to return to that screen. Opening Home normally shows the cards over your saved wallpaper. Legacy Root backends open Home full-screen. See [Ribbon over applications](docs/THEMES.md#ribbon-over-applications) and [compatibility](docs/COMPATIBILITY.md).
+Select and confirm **Ribbon** in **Settings → Themes**. On supported TVs, press Home in a compatible app or on a compatible HDMI input to show the strip over the current picture. Press Back to return to that screen. Opening Home normally shows the cards over your saved wallpaper. Root with compositor routing opens Home full-screen. See [Ribbon over applications](docs/THEMES.md#ribbon-over-applications) and [compatibility](docs/COMPATIBILITY.md).
 
-**[Try the themes in the main browser preview →](https://razdva122.github.io/clean-your-tv-lg-webos/demo/)**
+**[Try the themes in the main browser preview →](https://cytv.click/demo/)**
 
 Use the theme cards above the simulated TV to switch themes and compare layouts,
 then choose Root or No-root to preview either edition. No TV connection or
@@ -55,7 +55,7 @@ and creating your own theme.
 ## Download and install
 
 <!-- release:downloads -->
-Current stable release: **[v1.34.0](https://github.com/Razdva122/clean-your-tv-lg-webos/releases/tag/v1.34.0)** — [release notes](docs/RELEASE-1.34.0.md).
+Current stable release: **[v1.39.0](https://github.com/Razdva122/clean-your-tv-lg-webos/releases/tag/v1.39.0)** — [release notes](docs/RELEASE-1.39.0.md).
 <!-- /release:downloads -->
 
 [![Download Windows x64 graphical installer — GUI ZIP](assets/brand/downloads/windows.svg)](https://github.com/Razdva122/clean-your-tv-lg-webos/releases/latest/download/cytv-windows-x64-desktop.zip)
@@ -73,6 +73,35 @@ Current stable release: **[v1.34.0](https://github.com/Razdva122/clean-your-tv-l
 Windows: extract the whole ZIP before opening the app. macOS: choose Apple Silicon
 or Intel to match your Mac. See [desktop instructions](docs/DESKTOP_INSTALL.md)
 or [Android requirements](android/README.md) for platform details.
+
+## Install with Homebrew Channel
+
+The two catalogs activate after the release downloads pass verification. If the addresses are unavailable, use the [computer or Android installer](#download-and-install).
+
+**Clean installation only.** Tested on the rooted LG C3 with Home Chooser and working Python. For an existing installation from a computer, use that installer for recovery. The TV Setup recovery control can be denied on the older multi-tile version. Do not install standalone Home or Helper over a managed installation. Developer Mode on an unrooted TV remains unverified.
+
+**CYTV No-root Setup requires webOS 4.0 or later.** On older versions, use the [computer installer](#download-and-install) even if Homebrew shows the card.
+
+1. Open **Homebrew Channel → Settings → Add repository** on your LG TV. Enter the installer catalog URL and confirm. If you already see the Setup cards, skip this step.
+
+   <https://cytv.click/get/apps.json>
+
+2. Install **one** Setup app and open it.
+
+   | Your TV | Choose | Next steps |
+   | --- | --- | --- |
+   | Active LG Developer Mode, no root | **CYTV No-root Setup** (NO ROOT) | Confirm adding the component catalog. Install **1. CYTV Home**, reopen Setup, install **2. CYTV Helper**, then reopen Setup. At **2/2**, open CYTV Helper, choose LG pairing and approve the TV prompt. Keep Developer Mode active. |
+   | Already rooted | **CYTV Root Setup** (ROOT) | Let Setup check the TV. Confirm installation. If Home Chooser is installed, choose **Open Home Chooser** after installation and select **Clean Your TV Home**. Wait for the check mark and **Done** before leaving. Otherwise CYTV handles Home directly. If Setup offers its built-in No-root option, continue in the same installer. No separate components or LG pairing are needed for that option. |
+
+3. Open an app and press **Home** on the remote. Check that CYTV opens and **Back** returns to the app.
+
+**Helper storage unavailable?** Press **Back**. The 2/2 count only confirms that both apps are installed. Helper needs secure storage before it can request LG pairing. [Check how to switch installers](homebrew/README.md#standalone-pairing).
+
+**Missing Home or Helper?** Press Back from the Setup card to see the list. If the cards are missing, select **Add catalog again** in No-root Setup or add the following URL in Homebrew Channel. This second catalog contains only Home and Helper.
+
+<https://cytv.click/ipk/apps.json>
+
+[Requirements, updates and removal](homebrew/README.md)
 
 <a id="what-you-need"></a>
 
@@ -115,7 +144,7 @@ interface and 4K Dolby Vision playback on compatible TVs.
 - Test results are specific to devices and versions. Read [compatibility](docs/COMPATIBILITY.md); a successful install alone does not prove daily reliability.
 - The original **1.3.0 Root updater cannot install 1.4.0 through OTA**. Keep recovery records and read [the update limitations](docs/UPDATES.md) before attempting that transition.
 - No-root needs an active Developer Mode session. Automatic renewal is optional; continue monitoring LG's official timer.
-- The on-TV **Homebrew Installer is unreleased**. Use the published computer/Android installer; [candidate details](homebrew/README.md) are for coordinated testing.
+- Homebrew testing covers clean installation on a rooted C3 with Home Chooser. See the [Homebrew guide](homebrew/README.md) for requirements and recovery.
 
 <a id="languages"></a>
 <a id="software-updates"></a>
@@ -143,12 +172,12 @@ For contributors: [build and technical references](docs/development/README.md),
 <!-- release:components -->
 | Component | Stable version |
 | --- | --- |
-| cytv installer | 0.28.0 |
-| Home | 1.25.0 |
-| Home Helper | 0.11.13 |
-| Root edition | 0.30.0 |
-| Both edition Updaters | 0.6.16 |
-| Android installer / versionCode | 0.25.0 / 64 |
+| cytv installer | 0.33.0 |
+| Home | 1.29.6 |
+| Home Helper | 0.11.31 |
+| Root edition | 0.34.2 |
+| Both edition Updaters | 0.6.21 |
+| Android installer / versionCode | 0.30.0 / 69 |
 <!-- /release:components -->
 
 v1.15.0 fresh System Updater: 1.2.8 / protocol 1. v1.14.0 used 1.2.7. Existing supervisors stay pinned; installed 1.1.2 has no general replacement path. See the [delivery limits](docs/RELEASE-1.13.0.md).
@@ -261,6 +290,7 @@ and historical [1.5.0 TV acceptance and limits](docs/RELEASE-1.5.0.md).
 | :---: | --- | --- |
 | ✅ | OLED55G36LA · No-root | SDK 9.2.2 |
 | ✅ | OLED65C27LA · Root | 9.2.1-2617 |
+| ❔ | 55UT7570PUB · No-root | 24 |
 | ❔ | OLED55C37LA · Root | 24; SDK 9.2.1 |
 
 </details>

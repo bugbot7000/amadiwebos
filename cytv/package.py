@@ -79,11 +79,19 @@ def tgz(files, executable=(), helper_state=False, directories=True, shared_direc
             entry = tarfile.TarInfo(name)
             entry.mtime = IPK_MTIME
             entry.type, entry.mode = tarfile.DIRTYPE, 0o755
-            if helper_state and name in ('usr/palm/applications/com.local.nativehome/state', 'usr/palm/services/com.local.nativehome.service/state'):
+            if helper_state and name in ('usr/palm/applications/com.local.nativehome/state', 'usr/palm/services/com.local.nativehome.service/state',
+                                          'usr/palm/applications/click.cytv.helper/state',
+                                          'usr/palm/services/click.cytv.helper.service/state',
+                                          'usr/palm/applications/io.github.razdva122.cytvhelper/state',
+                                          'usr/palm/services/io.github.razdva122.cytvhelper.service/state'):
                 entry.uid, entry.gid, entry.mode = 5999, 5000, 0o770
                 entry.uname, entry.gname = 'prisoner', 'jailer'
             if name in ('usr/palm/services/com.gathin.tvhome.renewal/state',
-                        'usr/palm/services/com.gathin.tvhome.renewal/state/home-control'):
+                        'usr/palm/services/com.gathin.tvhome.renewal/state/home-control',
+                        'usr/palm/services/click.cytv.home.renewal/state',
+                        'usr/palm/services/click.cytv.home.renewal/state/home-control',
+                        'usr/palm/services/io.github.razdva122.cytvhome.renewal/state',
+                        'usr/palm/services/io.github.razdva122.cytvhome.renewal/state/home-control'):
                 # Native controller and jailed JS service have distinct UIDs.
                 # setgid keeps both sides' files in the shared jailer group.
                 entry.uid, entry.gid, entry.mode = 5999, 5000, 0o2770
@@ -150,6 +158,13 @@ def verify_root_rollback_format(data):
         if dirs-{str(parent) for file in files for parent in PurePosixPath(file).parents}:raise ValueError('Root rollback package has foreign directories')
 
 
+MAX_INVENTORY_BYTES = 16 * 1024 * 1024
+
+
+def connection_marker(connection):
+    return ('window.CYTVNoRootConnection = ' + json.dumps(connection) + ';\n').encode()
+
+
 def inventory_script(inventory):
     if not isinstance(inventory, dict) or not isinstance(inventory.get('apps'), list) or not inventory['apps']:
         raise ValueError('No usable apps were read from the TV. Installation stopped.')
@@ -159,7 +174,7 @@ def inventory_script(inventory):
     script = ('window.TV_APPS = ' + json.dumps(data, ensure_ascii=True) + ';\n').encode()
     if inventory.get('fallbackIcon'):
         script += ('window.CYTVPackagedIconFallback = ' + json.dumps(inventory['fallbackIcon']) + ';\n').encode()
-    if len(script) > 16 * 1024 * 1024:
+    if len(script) > MAX_INVENTORY_BYTES:
         raise ValueError('TV inventory exceeds the 16 MiB package limit')
     return script
 
@@ -173,24 +188,51 @@ def normalize_tv_name(value):
     return name
 
 
-def personalize(data, app, inventory, *, no_root_connection=None):
+def repack(data, files, *, shared_directories):
     parts = read_ar(data)
-    files = data_files(data)
     # Preserve execution from the validated regular files; tgz normalizes all
     # permissions to 0755/0644, without retaining setuid or other special bits.
     with tarfile.open(fileobj=io.BytesIO(parts['data.tar.gz']), mode='r:gz') as archive:
         executable = {member.name for member in archive if member.isfile() and member.mode & 0o111}
+    parts['data.tar.gz'] = tgz(files, executable=executable, directories=True, shared_directories=shared_directories)
+    return ar(parts)
+
+
+def personalize(data, app, inventory, *, no_root_connection=None, home_window='popup'):
+    files = data_files(data)
     script = inventory_script(inventory)
+    if home_window not in ('popup', 'fullscreen'):
+        raise ValueError('Unknown Home window')
+    if home_window == 'fullscreen':
+        # Derive only from the verified Developer Mode payload, before storage
+        # review and receipt hashing. The companion and renewal service stay intact.
+        prefix = 'usr/palm/applications/com.gathin.tvhome/'
+        if app != 'com.gathin.tvhome' or no_root_connection != 'developer-mode':
+            raise ValueError('Full-screen Home requires Developer Mode')
+        info = json.loads(files[prefix + 'appinfo.json'])
+        if (info.get('id') != app or info.get('defaultWindowType') != 'popup'
+                or info.get('transparent') is not True or info.get('handlesRelaunch') is not True
+                or not files.get(prefix + 'no-root-window.js') or info.get('cytvTwoPackage')):
+            raise ValueError('Incompatible Home window')
+        # Keep apps.js byte-compatible with inventory migration and transport detection.
+        entry = files[prefix + 'index.html']
+        marker = b'data-cytv-window="popup"'
+        if entry.count(marker) != 1:
+            raise ValueError('Missing Home window setting')
+        files[prefix + 'index.html'] = entry.replace(marker, b'data-cytv-window="card"')
+        info.update(defaultWindowType='card', transparent=False, cytvHomeWindow='fullscreen')
+        info.pop('cytvPreparesHome', None)
+        files[prefix + 'appinfo.json'] = (json.dumps(info, indent=2) + '\n').encode()
     if app == 'com.gathin.tvhome':
         popup_inventory = 'usr/palm/applications/' + app + '/ribbon-companion/files/apps.js'
         if popup_inventory in files:
             files[popup_inventory] = script
     if no_root_connection is not None:
-        script += ('window.CYTVNoRootConnection = ' + json.dumps(no_root_connection) + ';\n').encode()
+        script += connection_marker(no_root_connection)
+        if len(script) > MAX_INVENTORY_BYTES:
+            raise ValueError('TV inventory exceeds the 16 MiB package limit')
     files['usr/palm/applications/' + app + '/apps.js'] = script
-    parts['data.tar.gz'] = tgz(files, executable=executable, directories=True,
-                             shared_directories=app == 'com.gathin.tvhome')
-    return ar(parts), files
+    return repack(data, files, shared_directories=app in ('com.gathin.tvhome', RIBBON_APP)), files
 
 
 def personalize_root(bundle, inventory):

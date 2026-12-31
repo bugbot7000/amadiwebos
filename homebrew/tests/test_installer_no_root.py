@@ -18,6 +18,30 @@ class OriginalOperationTest(unittest.TestCase):
         from homebrew import no_root
         self.backend = no_root
 
+    def test_local_provider_needs_homebrew_and_verified_reads(self):
+        from unittest.mock import Mock
+        remote = Mock()
+        remote.luna.side_effect = [dict(returnValue=True, **reply) for reply in
+                                   [{'apps': [{}]}, {'devices': []}, {'appId': 'one'}, {'state': 'Active'}]]
+        self.assertTrue(self.backend.local_available(remote))
+        self.assertEqual(remote.luna.call_count, 4)
+        remote.luna.side_effect = [dict(returnValue=False)]
+        self.assertFalse(self.backend.local_available(remote))
+        for connection,entry in [('developer-mode', True), ('root-ssh', False)]:
+            installer = Installer(remote, None, dict(edition='no-root', connection=connection), '.', {}, homebrew_entry=entry)
+            with self.assertRaisesRegex(ValueError, 'Local data'):
+                installer.install({}, local_data=True)
+
+    def test_initial_catalog_keeps_icons_and_inputs_and_skips_hidden_apps(self):
+        from types import SimpleNamespace
+        reply = [[dict(id='app', title='Home', icon='data:image/png;base64,QQ=='), dict(hidden=True)],
+                 dict(devices=[dict(appId='hdmi', label='HDMI')])]
+        with patch.object(self.backend.subprocess, 'run', return_value=SimpleNamespace(stdout=json.dumps(reply))):
+            result = self.backend.local_inventory(Path('/example'), b'fallback')
+        self.assertEqual(result['inputs'], reply[1]['devices'])
+        self.assertEqual([app['id'] for app in result['apps']], ['app'])
+        self.assertEqual(result['apps'][0]['icon'],reply[0][0]['icon'])
+
     def test_a_lost_worker_claim_keeps_original_confirmation(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary).resolve() / 'operations'
@@ -97,8 +121,8 @@ class OriginalOperationTest(unittest.TestCase):
             def luna(self, uri, payload, timeout=30):
                 return {'apps': [{'id': package.TILE_APP, 'version': '0.0.0'}]}
 
-            def run(self, _):
-                return ''
+            def run(self, command):
+                return 'CYTV_ABSENT' if 'CYTV_REMAINS' in command else ''
 
         profile = {'host': 'localhost', 'edition': 'no-root', 'port': 22, 'connection': 'root-ssh'}
         with tempfile.TemporaryDirectory() as temporary:
@@ -152,7 +176,8 @@ class OriginalOperationTest(unittest.TestCase):
                 return {'apps': [{'id': app, 'version': '1.0.0'} for app in apps]}
 
             def run(self, command):
-                return 'CYTV_REMAINS' if package.SCREENSAVER_APP in command else ''
+                if 'CYTV_REMAINS' not in command: return ''
+                return 'CYTV_REMAINS' if package.SCREENSAVER_APP in command else 'CYTV_ABSENT'
 
         profile = {'host': 'localhost', 'edition': 'no-root', 'port': 22, 'connection': 'root-ssh'}
         with patch('cytv.single_tile_setup.installed_role', return_value='homebrew'):
@@ -356,6 +381,15 @@ class OriginalOperationTest(unittest.TestCase):
             self.assertEqual(self.backend.inspect_setup(coordinator, None, 'b' * 64), status)
 
     def test_desktop_removal_reenrollment_rechecks_reviewed_final_fence(self):
+        self.check_desktop_handoff(None)
+
+    def test_older_verified_homebrew_removal_followed_by_desktop_root_cleanup(self):
+        old = '7' * 32
+        with patch.object(self.backend, 'removal_completed',
+                          side_effect=lambda removal, *, require_current=True: removal == old and not require_current):
+            self.check_desktop_handoff(old)
+
+    def check_desktop_handoff(self, historical):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary).resolve()
@@ -364,6 +398,8 @@ class OriginalOperationTest(unittest.TestCase):
             coordinator = self.backend.Coordinator(folder / 'operations')
             previous = coordinator.reserve('a' * 32, 'b' * 64, 'c' * 64)
             previous.update(stage='complete', result={'system_updates': True})
+            if historical:
+                previous['removal'] = historical
             coordinator.write(previous)
             handoff = dict(operation='d' * 32, removal='e' * 32, lease='f' * 32)
             owner = dict(schema=1, owner='clean-removal', stage='verified-clean', terminal=False,

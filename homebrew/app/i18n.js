@@ -1382,6 +1382,329 @@
   Object.keys(rows).forEach(function (code) {
     rows[code] = rows[code].concat(noRootMaintenance[code]);
   });
+  // Home Chooser mode (#997).
+  var homeChooserCopy = {
+    en: [
+      'Home Chooser will manage the Home button. After setup, select Clean Your TV Home in Home Chooser.',
+      'Before installing, select LG Home in Home Chooser, then return to Setup.',
+      'Install Clean Your TV for Home Chooser? Change Home stays off. Afterwards open Home Chooser and select Clean Your TV Home.',
+      'Home Chooser manages the Home button. Select Clean Your TV Home in Home Chooser.',
+      'Select LG Home in Home Chooser before removing Clean Your TV.',
+      'Could not verify who controls the Home button. Check the status again.',
+      'Open Home Chooser',
+      'Another launcher is selected. Choose Clean Your TV Home in Home Chooser.',
+      'Clean Your TV Home is selected in Home Chooser.',
+      'Open Home Chooser manually.'
+    ],
+    de: [
+      'Home Chooser verwaltet die Home-Taste. Wähle nach der Installation Clean Your TV Home in Home Chooser.',
+      'Wähle vor der Installation LG Home in Home Chooser und kehre zum Setup zurück.',
+      'Clean Your TV für Home Chooser installieren? „Home ändern“ bleibt aus. Öffnen Sie danach Home Chooser und wählen Sie Clean Your TV Home.',
+      'Home Chooser verwaltet die Home-Taste. Wählen Sie Clean Your TV Home in Home Chooser.',
+      'Wählen Sie vor dem Entfernen von Clean Your TV in Home Chooser LG Home aus.',
+      'Die Steuerung der Home-Taste konnte nicht überprüft werden. Prüfe den Status erneut.',
+      'Home Chooser öffnen',
+      'Ein anderer Launcher ist ausgewählt. Wähle Clean Your TV Home in Home Chooser.',
+      'Clean Your TV Home ist in Home Chooser ausgewählt.',
+      'Öffne Home Chooser manuell.'
+    ],
+    es: [
+      'Home Chooser controlará el botón Home. Tras la instalación, selecciona Clean Your TV Home en Home Chooser.',
+      'Antes de instalar, elige LG Home en Home Chooser y vuelve a Setup.',
+      '¿Instalar Clean Your TV para Home Chooser? «Cambiar Home» permanece desactivado. Después abre Home Chooser y selecciona Clean Your TV Home.',
+      'Home Chooser gestiona el botón Home. Selecciona Clean Your TV Home en Home Chooser.',
+      'Selecciona LG Home en Home Chooser antes de quitar Clean Your TV.',
+      'No se pudo verificar qué aplicación controla el botón Home. Vuelve a comprobar el estado.',
+      'Abrir Home Chooser',
+      'Hay otro lanzador seleccionado. Elige Clean Your TV Home en Home Chooser.',
+      'Clean Your TV Home está seleccionado en Home Chooser.',
+      'Abre Home Chooser manualmente.'
+    ],
+    'pt-BR': [
+      'O Home Chooser controlará o botão Home. Após a instalação, selecione Clean Your TV Home no Home Chooser.',
+      'Antes de instalar, selecione LG Home no Home Chooser e volte ao Setup.',
+      'Instalar o Clean Your TV para o Home Chooser? “Alterar Home” permanece desativado. Depois abra o Home Chooser e selecione o Clean Your TV Home.',
+      'O Home Chooser gerencia o botão Home. Selecione o Clean Your TV Home no Home Chooser.',
+      'Selecione o LG Home no Home Chooser antes de remover o Clean Your TV.',
+      'Não foi possível verificar quem controla o botão Home. Verifique o status novamente.',
+      'Abrir Home Chooser',
+      'Outro inicializador está selecionado. Selecione Clean Your TV Home no Home Chooser.',
+      'Clean Your TV Home está selecionado no Home Chooser.',
+      'Abra o Home Chooser manualmente.'
+    ],
+    fr: [
+      'Home Chooser gérera le bouton Home. Après l’installation, sélectionnez Clean Your TV Home dans Home Chooser.',
+      'Avant l’installation, choisissez LG Home dans Home Chooser et revenez dans Setup.',
+      'Installer Clean Your TV pour Home Chooser ? « Modifier Home » reste désactivé. Ouvrez ensuite Home Chooser et sélectionnez Clean Your TV Home.',
+      'Home Chooser gère le bouton Home. Sélectionnez Clean Your TV Home dans Home Chooser.',
+      'Sélectionnez LG Home dans Home Chooser avant de supprimer Clean Your TV.',
+      'Impossible de vérifier quelle application gère le bouton Home. Vérifiez à nouveau l’état.',
+      'Ouvrir Home Chooser',
+      'Un autre lanceur est sélectionné. Choisissez Clean Your TV Home dans Home Chooser.',
+      'Clean Your TV Home est sélectionné dans Home Chooser.',
+      'Ouvrez Home Chooser manuellement.'
+    ],
+    it: [
+      'Home Chooser gestirà il tasto Home. Dopo l’installazione, seleziona Clean Your TV Home in Home Chooser.',
+      'Prima di installare, scegli LG Home in Home Chooser e torna a Setup.',
+      'Installare Clean Your TV per Home Chooser? «Cambia Home» resta disattivato. Poi apri Home Chooser e seleziona Clean Your TV Home.',
+      'Home Chooser gestisce il tasto Home. Seleziona Clean Your TV Home in Home Chooser.',
+      'Seleziona LG Home in Home Chooser prima di rimuovere Clean Your TV.',
+      'Impossibile verificare quale app gestisce il tasto Home. Controlla di nuovo lo stato.',
+      'Apri Home Chooser',
+      'È selezionato un altro launcher. Scegli Clean Your TV Home in Home Chooser.',
+      'Clean Your TV Home è selezionato in Home Chooser.',
+      'Apri Home Chooser manualmente.'
+    ],
+    ko: [
+      'Home Chooser가 홈 버튼을 관리합니다. 설치 후 Home Chooser에서 Clean Your TV Home을 선택하세요.',
+      '설치하기 전에 Home Chooser에서 LG Home을 선택하고 Setup으로 돌아오세요.',
+      'Home Chooser용으로 Clean Your TV를 설치할까요? 홈 변경은 꺼진 상태로 유지됩니다. 설치 후 Home Chooser를 열고 Clean Your TV Home를 선택하세요.',
+      'Home Chooser가 홈 버튼을 관리합니다. Home Chooser에서 Clean Your TV Home를 선택하세요.',
+      'Clean Your TV를 제거하기 전에 Home Chooser에서 LG Home을 선택하세요.',
+      '홈 버튼을 관리하는 앱을 확인할 수 없습니다. 상태를 다시 확인하세요.',
+      'Home Chooser 열기',
+      '다른 런처가 선택되어 있습니다. Home Chooser에서 Clean Your TV Home을 선택하세요.',
+      'Home Chooser에서 Clean Your TV Home이 선택되어 있습니다.',
+      'Home Chooser를 직접 여세요.'
+    ],
+    hi: [
+      'Home बटन का नियंत्रण Home Chooser के पास रहेगा। सेटअप के बाद Home Chooser में Clean Your TV Home चुनें।',
+      'इंस्टॉल करने से पहले Home Chooser में LG Home चुनें और Setup में वापस आएँ।',
+      'Home Chooser के लिए Clean Your TV इंस्टॉल करें? “Home बदलें” बंद रहेगा। इसके बाद Home Chooser खोलें और Clean Your TV Home चुनें।',
+      'Home बटन को Home Chooser संभालता है। Home Chooser में Clean Your TV Home चुनें।',
+      'Clean Your TV हटाने से पहले Home Chooser में LG Home चुनें।',
+      'Home बटन को कौन नियंत्रित करता है, इसकी पुष्टि नहीं हो सकी। स्थिति फिर से जाँचें।',
+      'Home Chooser खोलें',
+      'अभी दूसरा लॉन्चर चुना हुआ है। Home Chooser में Clean Your TV Home चुनें।',
+      'Home Chooser में Clean Your TV Home चुना हुआ है।',
+      'Home Chooser को मैन्युअल रूप से खोलें।'
+    ],
+    pl: [
+      'Home Chooser będzie sterować przyciskiem Home. Po instalacji wybierz Clean Your TV Home w Home Chooser.',
+      'Przed instalacją wybierz LG Home w Home Chooser i wróć do instalatora.',
+      'Zainstalować Clean Your TV dla Home Chooser? Opcja „Zmień Home” pozostanie wyłączona. Następnie otwórz Home Chooser i wybierz Clean Your TV Home.',
+      'Przyciskiem Home zarządza Home Chooser. Wybierz Clean Your TV Home w Home Chooser.',
+      'Przed usunięciem Clean Your TV wybierz LG Home w Home Chooser.',
+      'Nie udało się sprawdzić, co steruje przyciskiem Home. Sprawdź stan ponownie.',
+      'Otwórz Home Chooser',
+      'Wybrano inny launcher. Wybierz Clean Your TV Home w Home Chooser.',
+      'W Home Chooser wybrano Clean Your TV Home.',
+      'Otwórz Home Chooser ręcznie.'
+    ],
+    ru: [
+      'Кнопкой Home будет управлять Home Chooser. После установки выберите в нём Clean Your TV Home.',
+      'Перед установкой выберите LG Home в Home Chooser и вернитесь в установщик.',
+      'Установить Clean Your TV для Home Chooser? «Изменить Home» останется выключенной. Затем откройте Home Chooser и выберите Clean Your TV Home.',
+      'Кнопкой Home управляет Home Chooser. Выберите Clean Your TV Home в Home Chooser.',
+      'Перед удалением Clean Your TV выберите LG Home в Home Chooser.',
+      'Не удалось определить, кто управляет кнопкой Home. Проверьте состояние ещё раз.',
+      'Открыть Home Chooser',
+      'Сейчас выбран другой лаунчер. Выберите Clean Your TV Home в Home Chooser.',
+      'В Home Chooser выбран Clean Your TV Home.',
+      'Откройте Home Chooser вручную.'
+    ],
+    cs: [
+      'Tlačítko Home bude spravovat Home Chooser. Po instalaci v něm vyberte Clean Your TV Home.',
+      'Před instalací vyberte v Home Chooser možnost LG Home a vraťte se do instalátoru.',
+      'Nainstalovat Clean Your TV pro Home Chooser? „Změnit Home“ zůstane vypnuté. Potom otevřete Home Chooser a vyberte Clean Your TV Home.',
+      'Tlačítko Home spravuje Home Chooser. Vyberte Clean Your TV Home v Home Chooser.',
+      'Před odebráním Clean Your TV vyberte v Home Chooser LG Home.',
+      'Nepodařilo se ověřit, kdo ovládá tlačítko Home. Zkontrolujte stav znovu.',
+      'Otevřít Home Chooser',
+      'Je vybrán jiný spouštěč. V Home Chooser vyberte Clean Your TV Home.',
+      'V Home Chooser je vybrán Clean Your TV Home.',
+      'Otevřete Home Chooser ručně.'
+    ],
+    'zh-Hans': [
+      'Home 键将由 Home Chooser 管理。安装后，请在 Home Chooser 中选择 Clean Your TV Home。',
+      '安装前，请在 Home Chooser 中选择 LG Home，然后返回安装程序。',
+      '为 Home Chooser 安装 Clean Your TV？“更改 Home”将保持关闭。安装后请打开 Home Chooser 并选择 Clean Your TV Home。',
+      '由 Home Chooser 管理 Home 键。请在 Home Chooser 中选择 Clean Your TV Home。',
+      '移除 Clean Your TV 前，请在 Home Chooser 中选择 LG Home。',
+      '无法确认由哪个应用管理 Home 键。请重新检查状态。',
+      '打开 Home Chooser',
+      '当前选择了其他启动器。请在 Home Chooser 中选择 Clean Your TV Home。',
+      '已在 Home Chooser 中选择 Clean Your TV Home。',
+      '请手动打开 Home Chooser。'
+    ],
+    'zh-Hant': [
+      'Home 鍵將由 Home Chooser 管理。安裝後，請在 Home Chooser 中選擇 Clean Your TV Home。',
+      '安裝前，請在 Home Chooser 中選取 LG Home，然後返回安裝程式。',
+      '為 Home Chooser 安裝 Clean Your TV？「變更 Home」將保持關閉。安裝後請開啟 Home Chooser 並選擇 Clean Your TV Home。',
+      '由 Home Chooser 管理 Home 鍵。請在 Home Chooser 中選擇 Clean Your TV Home。',
+      '移除 Clean Your TV 前，請在 Home Chooser 中選擇 LG Home。',
+      '無法確認由哪個應用程式管理 Home 鍵。請重新檢查狀態。',
+      '開啟 Home Chooser',
+      '目前選取了其他啟動器。請在 Home Chooser 中選取 Clean Your TV Home。',
+      '已在 Home Chooser 中選取 Clean Your TV Home。',
+      '請手動開啟 Home Chooser。'
+    ]
+  };
+  keys.push(
+    'homeChooserReviewBody',
+    'homeChooserSelectLgHome',
+    'homeChooserConfirm',
+    'homeChooserManaged',
+    'homeChooserRemoveFirst',
+    'homeChooserUnknown',
+    'openChooser',
+    'chooserOther',
+    'chooserSelected',
+    'chooserOpenFailed',
+    'homeChooserRequired',
+    'homeChooserHandoff'
+  );
+  var chooserSetup = {
+    en: [
+      'Install and open Home Chooser first, then select LG Home.',
+      'Restore LG Home here before choosing a launcher in Home Chooser.'
+    ],
+    ru: [
+      'Сначала установите и откройте Home Chooser, затем выберите LG Home.',
+      'Сначала восстановите LG Home здесь, затем выберите лаунчер в Home Chooser.'
+    ],
+    de: [
+      'Home Chooser installieren und öffnen, dann LG Home auswählen.',
+      'Hier zuerst LG Home wiederherstellen, dann in Home Chooser einen Launcher auswählen.'
+    ],
+    es: [
+      'Instala y abre Home Chooser y elige LG Home.',
+      'Restaura LG Home aquí antes de elegir un lanzador en Home Chooser.'
+    ],
+    'pt-BR': [
+      'Instale e abra o Home Chooser e escolha LG Home.',
+      'Restaure o LG Home aqui antes de escolher um iniciador no Home Chooser.'
+    ],
+    fr: [
+      'Installez et ouvrez Home Chooser, puis choisissez LG Home.',
+      'Rétablissez LG Home ici avant de choisir un lanceur dans Home Chooser.'
+    ],
+    it: [
+      'Installa e apri Home Chooser, poi seleziona LG Home.',
+      'Ripristina LG Home qui prima di scegliere un launcher in Home Chooser.'
+    ],
+    ko: [
+      'Home Chooser를 설치하고 연 다음 LG Home을 선택하세요.',
+      '여기에서 LG Home을 복원한 다음 Home Chooser에서 런처를 선택하세요.'
+    ],
+    hi: [
+      'Home Chooser इंस्टॉल करके खोलें और LG Home चुनें।',
+      'Home Chooser में लॉन्चर चुनने से पहले यहाँ LG Home बहाल करें।'
+    ],
+    pl: [
+      'Zainstaluj i otwórz Home Chooser, a następnie wybierz LG Home.',
+      'Przywróć tutaj LG Home przed wybraniem launchera w Home Chooser.'
+    ],
+    cs: [
+      'Nainstalujte a otevřete Home Chooser a vyberte LG Home.',
+      'Před volbou spouštěče v Home Chooser zde obnovte LG Home.'
+    ],
+    'zh-Hans': [
+      '请先安装并打开 Home Chooser，然后选择 LG Home。',
+      '请先在此恢复 LG Home，然后在 Home Chooser 中选择启动器。'
+    ],
+    'zh-Hant': [
+      '請先安裝並開啟 Home Chooser，然後選擇 LG Home。',
+      '請先在此還原 LG Home，然後在 Home Chooser 中選擇啟動器。'
+    ]
+  };
+  Object.keys(rows).forEach(function (code) {
+    rows[code] = rows[code].concat(homeChooserCopy[code], chooserSetup[code]);
+  });
+  var localCopy = {
+    en: [
+      'Read TV data locally',
+      'Install No-root? Home Helper will use local TV services for apps, inputs, foreground and power status. No network pairing is required.'
+    ],
+    ru: [
+      'Чтение данных телевизора',
+      'Установить No-root? Home Helper получит список приложений и входов, активное окно и состояние питания через службы телевизора. Сетевое сопряжение не требуется.'
+    ],
+    cs: [
+      'Čtení dat z TV',
+      'Nainstalovat No-root? Home Helper načte aplikace, vstupy, aktivní okno a stav napájení přímo z TV bez síťového párování.'
+    ],
+    de: [
+      'TV-Daten lokal lesen',
+      'No-root installieren? Home Helper liest Apps, Eingänge, aktives Fenster und Betriebszustand lokal ohne Netzwerkkopplung.'
+    ],
+    es: [
+      'Leer datos locales del TV',
+      '¿Instalar No-root? Home Helper leerá las apps, entradas, ventana activa y estado de energía del TV sin vinculación por red.'
+    ],
+    'pt-BR': [
+      'Ler dados locais da TV',
+      'Instalar No-root? O Home Helper usará serviços locais da TV para ler apps, entradas, janela ativa e estado de energia sem pareamento de rede.'
+    ],
+    fr: [
+      'Lire les données locales du téléviseur',
+      'Installer No-root ? Home Helper lira les applications, les entrées, la fenêtre active et l’état d’alimentation du téléviseur sans couplage réseau.'
+    ],
+    it: [
+      'Leggi i dati locali della TV',
+      'Installare No-root? Home Helper leggerà app, ingressi, finestra attiva e stato di alimentazione dalla TV senza abbinamento di rete.'
+    ],
+    pl: [
+      'Odczyt danych z telewizora',
+      'Zainstalować No-root? Home Helper pobierze aplikacje, wejścia, aktywne okno i stan zasilania z telewizora bez parowania sieciowego.'
+    ],
+    ko: [
+      'TV 데이터 직접 읽기',
+      'No-root를 설치할까요? Home Helper는 네트워크 페어링 없이 TV에서 앱, 입력, 활성 창 및 전원 상태를 읽습니다.'
+    ],
+    hi: [
+      'टीवी से स्थानीय डेटा पढ़ें',
+      'No-root इंस्टॉल करें? Home Helper नेटवर्क पेयरिंग के बिना टीवी से ऐप, इनपुट, सक्रिय विंडो और पावर की स्थिति पढ़ेगा।'
+    ],
+    'zh-Hans': [
+      '读取电视本地数据',
+      '安装 No-root？Home Helper 将直接读取电视的应用、输入、活动窗口和电源状态，无需网络配对。'
+    ],
+    'zh-Hant': [
+      '讀取電視本機資料',
+      '安裝 No-root？Home Helper 將直接讀取電視的應用程式、輸入、使用中視窗和電源狀態，無需網路配對。'
+    ]
+  };
+  var previousSetup = {
+    'en': 'Could not verify the previous installation or its removal. No new installation started.',
+    'ru': 'Не удалось подтвердить состояние прежней установки или её удаление. Новая установка не началась.',
+    'de': 'Die vorherige Installation oder ihre Entfernung konnte nicht bestätigt werden. Keine neue Installation gestartet.',
+    'es': 'No se pudo verificar la instalación anterior o su eliminación. No se inició otra instalación.',
+    'pt-BR':
+      'Não foi possível verificar a instalação anterior ou sua remoção. Nenhuma nova instalação foi iniciada.',
+    'fr': 'Impossible de vérifier l’installation précédente ou sa suppression. Aucune nouvelle installation lancée.',
+    'it': 'Impossibile verificare la precedente installazione o la sua rimozione. Nessuna nuova installazione avviata.',
+    'ko': '이전 설치 또는 삭제를 확인할 수 없어 새 설치를 시작하지 않았습니다.',
+    'hi': 'पिछली स्थापना या उसके हटाए जाने की पुष्टि नहीं हो सकी। नई स्थापना शुरू नहीं हुई।',
+    'pl': 'Nie udało się potwierdzić poprzedniej instalacji lub jej usunięcia. Nie rozpoczęto nowej instalacji.',
+    'cs': 'Předchozí instalaci nebo její odebrání nelze ověřit. Nová instalace nebyla zahájena.',
+    'zh-Hans': '无法验证之前的安装或卸载状态。尚未开始新安装。',
+    'zh-Hant': '無法驗證先前的安裝或移除狀態。尚未開始新安裝。'
+  };
+  keys.push('localInventory', 'localInstallConfirm', 'previousSetupUnverified');
+  Object.keys(rows).forEach(function (code) {
+    rows[code] = rows[code].concat(localCopy[code], previousSetup[code]);
+  });
+  var setupNotSaved = {
+    en: 'Setup could not save the request. Installation did not start.',
+    ru: 'Не удалось сохранить запрос. Установка не началась.',
+    cs: 'Požadavek se nepodařilo uložit. Instalace nezačala.',
+    de: 'Die Anfrage konnte nicht gespeichert werden. Die Installation wurde nicht gestartet.',
+    es: 'No se pudo guardar la solicitud. La instalación no se inició.',
+    fr: 'Impossible d’enregistrer la demande. L’installation n’a pas démarré.',
+    hi: 'अनुरोध सहेजा नहीं जा सका। इंस्टॉलेशन शुरू नहीं हुआ।',
+    it: 'Impossibile salvare la richiesta. L’installazione non è iniziata.',
+    ko: '요청을 저장하지 못했습니다. 설치가 시작되지 않았습니다.',
+    pl: 'Nie udało się zapisać żądania. Instalacja nie została rozpoczęta.',
+    'pt-BR': 'Não foi possível salvar a solicitação. A instalação não começou.',
+    'zh-Hans': '无法保存请求。安装未开始。',
+    'zh-Hant': '無法儲存要求。安裝尚未開始。'
+  };
+  keys.push('setupNotSaved');
+  Object.keys(rows).forEach(function (code) {
+    rows[code].push(setupNotSaved[code]);
+  });
   var names = {
     'en': 'English',
     'de': 'Deutsch',

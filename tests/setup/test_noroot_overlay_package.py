@@ -5,8 +5,7 @@ import unittest
 import hashlib
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
-from cytv import gen2_profile, package
+from cytv import package
 from scripts.legacy_home_feed import legacy_home_fields, projected_ribbon, verify_package
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class NoRootWindowPackageTests(unittest.TestCase):
     def test_real_home_packages_use_one_persistent_home_origin(self):
+        from cytv import lightweight, storage
+        from scripts.screensaver_package import build as screensaver_package
+        saver = screensaver_package()
+        support = runpy.run_path(str(ROOT / 'root-edition/updater/package.py'))
         builder = runpy.run_path(str(ROOT / 'scripts/build-cytv.py'))
         for resolution in ('1920x1080', '1280x720'):
             with self.subTest(resolution=resolution):
@@ -41,13 +44,6 @@ class NoRootWindowPackageTests(unittest.TestCase):
                     tag = b'src="' + script + b'"'
                     self.assertEqual(entry.count(tag), 1)
                     self.assertIn(tag, head)
-                if single_tile:
-                    with tempfile.TemporaryDirectory() as name:
-                        folder = Path(name)
-                        (folder / 'launcher.ipk').write_bytes(home)
-                        installer = SimpleNamespace(payload=folder, profile={'edition': 'no-root'},
-                            manifest={'files': {'launcher.ipk': hashlib.sha256(home).hexdigest()}})
-                        self.assertEqual(gen2_profile._target(installer, resolution)[0], installed['version'])
                 self.assertLess(head.index(b'src="apps.js"'), head.index(b'src="system-updates.js"'))
                 self.assertLess(head.index(b'src="system-updates.js"'), head.index(b'src="no-root-profile-request.js"'))
                 self.assertLess(head.index(b'rel="preload" href="app.js" as="script"'), head.index(b'src="no-root-profile-request.js"'))
@@ -62,6 +58,7 @@ class NoRootWindowPackageTests(unittest.TestCase):
                 self.assertEqual(entry.count(wallpaper), 1)
                 self.assertLess(head.index(b'wallpaper-media-cache.js'), head.index(wallpaper))
                 self.assertLess(head.index(b'personal-wallpaper.js'), head.index(wallpaper))
+                self.assertLess(head.index(b'no-root-window.js'), head.index(b'src="apps.js"'))
                 self.assertLess(head.index(b'home-presentation.js'), head.index(b'no-root-window.js'))
                 self.assertLess(head.index(b'page-visibility.js'), head.index(b'no-root-window.js'))
                 self.assertIn(prefix + 'page-visibility.js', files)
@@ -103,6 +100,39 @@ class NoRootWindowPackageTests(unittest.TestCase):
                 recipe = json.loads(files[home_prefix + 'ribbon-companion/manifest.json'])
                 self.assertEqual(recipe['version'], installed['version'])
                 inventory = {'apps': [{'id': 'example.player', 'title': 'Player'}]}
+                dev_home, _ = package.personalize(home, 'com.gathin.tvhome', inventory,
+                                                   no_root_connection='developer-mode')
+                card, _ = package.personalize(home, 'com.gathin.tvhome', inventory,
+                                              no_root_connection='developer-mode', home_window='fullscreen')
+                card_files = package.data_files(card)
+                card_info = json.loads(card_files[home_prefix + 'appinfo.json'])
+                expected_card = dict(installed, defaultWindowType='card', transparent=False,
+                                     cytvHomeWindow='fullscreen')
+                expected_card.pop('cytvPreparesHome', None)
+                self.assertEqual(card_info, expected_card)
+                original = package.data_files(dev_home)
+                self.assertEqual(set(card_files), set(original))
+                self.assertEqual({name for name in original if original[name] != card_files[name]},
+                                 {home_prefix + 'appinfo.json', home_prefix + 'index.html'})
+                self.assertIn(b'data-cytv-window="card"', card_files[home_prefix + 'index.html'])
+                self.assertTrue(card_files[home_prefix+'apps.js'].endswith(package.connection_marker('developer-mode')))
+                for target, connection in ((popup, 'developer-mode'), (home, 'root-ssh')):
+                    with self.assertRaises(ValueError):
+                        package.personalize(target, package.RIBBON_APP if target == popup else 'com.gathin.tvhome',
+                                            inventory, no_root_connection=connection, home_window='fullscreen')
+                dev_popup, _ = package.personalize(popup, package.RIBBON_APP, inventory)
+                full = {'launcher.ipk': dev_home, package.SCREENSAVER_IPK: saver, package.RIBBON_IPK: dev_popup}
+                light = lightweight.compact(full)
+                self.assertLess(storage.install_budget(light).requirements['/media/developer'],
+                                storage.install_budget(full).requirements['/media/developer'])
+                reduced = package.data_files(light['launcher.ipk'])
+                self.assertEqual(reduced[home_prefix + 'appinfo.json'], files[home_prefix + 'appinfo.json'])
+                for app, name in ((package.SCREENSAVER_APP, package.SCREENSAVER_IPK),
+                                  (package.RIBBON_APP, package.RIBBON_IPK)):
+                    recipe = support['companion_files'](reduced, home_prefix, app)
+                    self.assertEqual(recipe[1], package.data_files(light[name]))
+                    rebuilt = support['companion_archive'](*recipe, app_id=app)
+                    self.assertEqual(package.data_files(rebuilt), package.data_files(light[name]))
                 _, selected = package.personalize(home, 'com.gathin.tvhome', inventory,
                                                   no_root_connection='root-ssh')
                 _, personalized = package.personalize(popup, 'com.gathin.tvhome.ribbon', inventory)

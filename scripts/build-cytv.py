@@ -63,8 +63,10 @@ def helper_sources():
 
 def compile_helper_sources(app, service):
     if 'owner-pairing.js' in app:
-        from scripts.helper_pair_art import assets as pair_art
-        app = {**app, **pair_art(ROOT)}
+        from scripts.helper_pair_art import assets, reviewed_assets
+        info = json.loads(app['appinfo.json'])
+        homebrew = info.get('cytvProductGeneration') == 2 or info.get('cytvTwoPackage') is True
+        app = {**app, **(reviewed_assets(ROOT) if homebrew else assets(ROOT))}
     if 'screensaver-controller.js' in app:
         from scripts.screensaver_package import runtime_files
         app = {**app, **runtime_files()}
@@ -104,6 +106,12 @@ def pack_app(appfiles, servicefiles, architecture='all', helper=False, *, ribbon
     files = {'usr/palm/applications/' + app + '/' + n: b for n, b in appfiles.items()}
     if app == 'com.gathin.tvhome':
         add_no_root_companions(files, ribbon)
+        if info.get('cytvTwoPackage') is True:
+            prefix = 'usr/palm/applications/com.gathin.tvhome/'
+            sources = json.loads(files[prefix + 'screensaver-companion/manifest.json'])['files']
+            assets = {name: '../../' + package.safe_name(path[len(prefix):])
+                      for name, path in sources.items() if path.startswith(prefix) and name.endswith(('.jpg', '.mp4'))}
+            files[prefix + 'host-assets.js'] = b'window.CYTVHostAssets = ' + json.dumps(assets, sort_keys=True).encode() + b';\n'
     files.update({'usr/palm/services/' + service + '/' + n: b for n, b in servicefiles.items()})
     files['usr/palm/packages/' + app + '/packageinfo.json'] = json.dumps({
         'id': app, 'version': version, 'app': app, 'services': [service]}).encode()
@@ -166,7 +174,8 @@ def stage_legacy_root_beta(payload, version, keyfilter_guard, run=subprocess.run
                 'files':{p.relative_to(target).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
                          for p in sorted(target.rglob('*')) if p.is_file()}}
     (target/'payload.json').write_text(json.dumps(manifest,indent=2)+'\n', encoding='utf-8')
-    package.verify_payload(target)
+    from cytv.root_policy import LEGACY_VARIANT, verify_root_build
+    verify_root_build(lambda name: (target/name).read_bytes(), package.verify_payload(target), version, variant=LEGACY_VARIANT)
 
 
 
@@ -174,6 +183,16 @@ def verify_release_versions(payload, versions):
     from cytv import __version__
     if __version__ != versions['cytv']:
         raise ValueError('cytv version does not match release metadata')
+    manifest = json.loads((payload/'payload.json').read_bytes())
+    if 'canonical_root' in manifest:
+        from homebrew.transition.desktop import verify_embedded
+        verify_embedded(lambda name: (payload/name).read_bytes(), manifest, versions)
+        return
+    from cytv.root_policy import verify_root_build
+    updaters = verify_root_build(lambda name: (payload/name).read_bytes(), json.loads((payload/'payload.json').read_bytes()),
+                                 versions['root'], variant=None)
+    if updaters['root-updater'] != versions['updater']:
+        raise ValueError('Root Updater version mismatch')
     if (payload/'updater.ipk').exists():
         files=package.data_files((payload/'updater.ipk').read_bytes())
         for name in ('usr/palm/applications/com.cleanyourtv.updater/appinfo.json','usr/palm/services/com.cleanyourtv.updater.service/package.json'):
@@ -224,23 +243,6 @@ def stage_theme_previews(payload):
                          ('liquid-glass.jpg', 'themes/liquid-glass/assets/preview.jpg'),
                          ('ribbon.jpg', 'themes/ribbon/assets/preview.jpg')):
         shutil.copy2(ROOT / source, target / name)
-
-
-# Preserve exact published Helper packages while their versions remain selected.
-HELPER_0_6_16_SHA256 = 'ccabf56c814d2aaf35853d95be2aac67614a67b79e223151b93260d58b82f5f1'
-HELPER_0_6_17_SHA256 = '165d933c17f1ed24f0ab65986293c7488b0b5d875db5f7b1215e46f24d422f92'
-
-HELPER_0_6_19_SHA256 = '52510c9115a518a05849f6618516b41886aea54b7f74ea4763ffeeaf63c03e7b'
-
-def helper_baseline(version):
-    expected = {'0.6.16': HELPER_0_6_16_SHA256, '0.6.17': HELPER_0_6_17_SHA256,
-                '0.6.19': HELPER_0_6_19_SHA256}.get(version)
-    if expected is None:
-        return None
-    data = (ROOT / ('native/published/com.local.nativehome_' + version + '_arm.ipk')).read_bytes()
-    if hashlib.sha256(data).hexdigest() != expected:
-        raise ValueError('Published Helper baseline hash mismatch')
-    return data
 
 
 def stage_updater(payload):
@@ -297,11 +299,13 @@ def configure_no_root_window(app):
     critical = (b'<style>html[data-home-presentation="closed"],body[data-home-presentation="closed"]'
                 b'{background:transparent!important}html[data-home-presentation="closed"] body'
                 b'{visibility:hidden!important}</style>')
-    scripts = b'<script src="home-presentation.js"></script><script src="no-root-window.js"></script>'
-    app['index.html'] = (prefetch_bundled_appearance(page).replace(b'<html ', b'<html' + closed + b' style="background:transparent" ')
+    # Observe launch and focus before the app inventory and blocking styles.
+    visibility = b'<script src="page-visibility.js"></script>'
+    page = replace_home_source(page, visibility, b'')
+    scripts = visibility + b'<script src="home-presentation.js"></script><script src="no-root-window.js"></script>'
+    app['index.html'] = (prefetch_bundled_appearance(page).replace(b'<html ', b'<html' + closed + b' data-cytv-window="popup" style="background:transparent" ')
                          .replace(b'<body>', b'<body' + closed + b'>')
-                         .replace(b'<head>', b'<head>' + critical)
-                         .replace(b'</head>', scripts + b'</head>'))
+                         .replace(b'<head>', b'<head>' + critical + scripts))
     app['app.js'] = app['app.js'].replace(
         marker, marker + b"""
   window.NoRootHomeWindow = window.installNoRootWindow(callLuna, function () {
@@ -334,6 +338,8 @@ def configure_no_root_window(app):
   });""")
     app['app.js'] = replace_home_source(app['app.js'], b'ThemeManager.start(presentHome)',
         b'window.NoRootHomeWindow.startTheme(ThemeManager, presentHome)')
+    app['app.js'] = replace_home_source(app['app.js'], b'var launchToken = homeWindow && homeWindow.beginLaunch();',
+        b'var launchToken = homeWindow && homeWindow.beginLaunch(fromTile);')
     app['app.js'] = replace_home_source(app['app.js'], b'homeWindow.dismiss(launchToken);',
         b'homeWindow.dismissAfterLaunch(launchToken);')
     app['app.js'] = replace_home_source(app['app.js'],
@@ -397,8 +403,8 @@ def no_root_web_apps(launcher, resolution, *, single_tile=False, version=None):
     app['appinfo.json'] = encoded(info)
     app['screensaver-config.js'] = settings_script()
     popup = retired_no_root_companion(app, info)
-    configure_no_root_window(app)
     configure_profile_prefetch(app, single_tile=single_tile)
+    configure_no_root_window(app)
     return app, popup
 
 
@@ -447,31 +453,85 @@ def stage_sdk_home(output, resolution):
     return companion
 
 
+def compile_no_root_helper(app, service, work, scratch, *, source_root=ROOT):
+    import ziglang
+    zig = Path(ziglang.__file__).parent / ('zig.exe' if os.name == 'nt' else 'zig')
+    environment = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(work / 'zig-global-cache'), ZIG_LOCAL_CACHE_DIR=str(work / 'zig-cache'))
+    for name, sources in {
+        'detach': ['native/app/detach.c'],
+        'relay': ['native/prototype/relay.c', 'native/prototype/filter.c'],
+        'resume': ['native/app/resume.c'],
+    }.items():
+        output = scratch / name
+        subprocess.run([str(zig), 'cc', '-target', 'arm-linux-musleabi', '-Os', '-static', '-s',
+                        *sources, '-o', str(output)], cwd=source_root, env=environment, check=True)
+        app[name] = output.read_bytes()
+    if 'open-pair-screen.js' in app:
+        gui = scratch / 'pair-screen'
+        subprocess.run([str(zig), 'cc', '-target', 'arm-linux-gnueabi.2.17', '-Os', '-s',
+                        'native/app/pair-screen.c', '-ldl', '-o', str(gui)], cwd=source_root, env=environment, check=True)
+        app['pair-screen'] = gui.read_bytes()
+    return pack_app(app, service, architecture='arm', helper=True)
+
+
+def stage_unified_no_root_packages(payload):
+    """Stage only the clean Homebrew pair, without desktop pairing or inventory."""
+    from cytv import package_identity as ids
+    from homebrew.two_package import unified_packages
+    from homebrew.component_catalog import encode, verify_no_root_control
+    output = Path(payload) / 'unified-no-root'
+    if os.path.lexists(output):
+        raise ValueError('Choose an unused unified package directory')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+        stage = Path(temp) / output.name
+        stage.mkdir()
+        files = {}
+        expected = {name: (ids.HOME, ids.HOME_SERVICE, ids.HOME_VERSION, 'all', resolution)
+                    for resolution, name in ids.GRAPHICS.items()}
+        expected['helper.ipk'] = (ids.HELPER, ids.HELPER_SERVICE, ids.HELPER_VERSION, 'arm', None)
+        for name, raw in unified_packages():
+            if name not in expected or name in files:
+                raise ValueError('Unexpected unified package')
+            app, service, version, architecture, resolution = expected[name]
+            verify_no_root_control(raw, app, version, architecture)
+            content = package.data_files(raw)
+            info = json.loads(content[f'usr/palm/applications/{app}/appinfo.json'])
+            metadata = json.loads(content[f'usr/palm/packages/{app}/packageinfo.json'])
+            manifest = json.loads(content[f'usr/palm/services/{service}/services.json'])
+            service_info = json.loads(content[f'usr/palm/services/{service}/package.json'])
+            if resolution and content.get(f'usr/palm/applications/{app}/apps.js') != b'window.TV_APPS = {apps:[],inputs:[]};\n':
+                raise ValueError('Personalized Home in shared package')
+            if (info.get('id') != app or info.get('version') != version
+                    or info.get('cytvTwoPackage') is not True
+                    or type(info.get('cytvPairOTA')) is not int or info['cytvPairOTA'] != 1
+                    or resolution and info.get('resolution') != resolution
+                    or metadata != dict(id=app, app=app, services=[service], version=version)
+                    or manifest.get('id') != service
+                    or service_info.get('name') != service or service_info.get('version') != version
+                    or any('/state/' in path and (data or not path.endswith('/.keep'))
+                           for path, data in content.items())):
+                raise ValueError('Unexpected unified package contents')
+            (stage / name).write_bytes(raw)
+            files[name] = hashlib.sha256(raw).hexdigest()
+        if files.keys() != expected.keys():
+            raise ValueError('Incomplete unified package set')
+        (stage / 'manifest.json').write_bytes(encode(dict(
+            schema=1, home=ids.HOME, helper=ids.HELPER,
+            home_version=ids.HOME_VERSION, helper_version=ids.HELPER_VERSION,
+            graphics=ids.GRAPHICS, files=files)))
+        stage.rename(output)
+    return output
+
+
 def stage_no_root_packages(payload, work, versions, *, single_tile=False, scratch):
-    helper = None if single_tile else helper_baseline(versions['helper'])
-    if helper is None:
-        import ziglang
-        zig = Path(ziglang.__file__).parent / ('zig.exe' if os.name == 'nt' else 'zig')
-        environment = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(work / 'zig-global-cache'), ZIG_LOCAL_CACHE_DIR=str(work / 'zig-cache'))
-        app, service = helper_sources()
-        if single_tile:
-            info = json.loads(app['appinfo.json'])
-            app['appinfo.json'] = json.dumps(dict(info, visible=False, cytvProductGeneration=2)).encode()
-        for name, sources in {
-            'detach': ['native/app/detach.c'],
-            'relay': ['native/prototype/relay.c', 'native/prototype/filter.c'],
-            'resume': ['native/app/resume.c'],
-        }.items():
-            output = scratch / name
-            subprocess.run([str(zig), 'cc', '-target', 'arm-linux-musleabi', '-Os', '-static', '-s',
-                            *sources, '-o', str(output)], cwd=ROOT, env=environment, check=True)
-            app[name] = output.read_bytes()
-        if 'open-pair-screen.js' in app:
-            gui = scratch / 'pair-screen'
-            subprocess.run([str(zig), 'cc', '-target', 'arm-linux-gnueabi.2.17', '-Os', '-s',
-                            'native/app/pair-screen.c', '-ldl', '-o', str(gui)], cwd=ROOT, env=environment, check=True)
-            app['pair-screen'] = gui.read_bytes()
-        helper = pack_app(app, service, architecture='arm', helper=True)
+    app, service = helper_sources()
+    info = json.loads(app['appinfo.json'])
+    if info['version'] != versions['helper']:
+        raise ValueError('Helper source version differs from the selected release')
+    if single_tile:
+        app['appinfo.json'] = json.dumps(dict(info, visible=False, cytvProductGeneration=2)).encode()
+    helper = compile_no_root_helper(app, service, work, scratch)
     (payload / 'helper.ipk').write_bytes(helper)
     from scripts.screensaver_package import build as screensaver_package
     (payload / 'screensaver.ipk').write_bytes(screensaver_package())
@@ -484,12 +544,27 @@ def stage_no_root_packages(payload, work, versions, *, single_tile=False, scratc
     return launcher
 
 
-def _prepare_payload(payload, work, versions, *, single_tile=False):
+def stage_root_graphics(directory, version, *, single_tile):
+    for graphics, paths in GRAPHICS.items():
+        subprocess.run([sys.executable, 'root-edition/build.py', '--output', str(directory / paths['root']),
+                        '--version', version, '--resolution', graphics,
+                        *(['--single-tile'] if single_tile else [])], cwd=ROOT, check=True)
+
+
+def _prepare_payload(payload, work, versions, *, single_tile=False, fresh_pair=None):
     # Compiler intermediates stay local to this attempt. Only Zig's own caches
     # are shared, so a child left running cannot write into a later attempt.
     scratch = payload.parent
     stage_installer_support(payload, work)
-    launcher = stage_no_root_packages(payload, work, versions, single_tile=single_tile, scratch=scratch)
+    if fresh_pair is None:
+        launcher = stage_no_root_packages(payload, work, versions, single_tile=single_tile, scratch=scratch)
+    else:
+        from cytv import package_identity as ids
+        if single_tile or package.ROOT_APP != ids.ROOT_HOME:
+            raise ValueError('Fresh pair requires the isolated Desktop build')
+        shutil.copytree(fresh_pair, payload / 'unified-no-root')
+        launcher = no_root_home_sources()[0]
+        (payload / 'fallback.png').write_bytes(launcher['brand-v2-icon.png'])
     from scripts.chinese_fonts import with_fonts
     launcher = with_fonts(launcher)
     (payload / 'fonts').mkdir()
@@ -500,15 +575,24 @@ def _prepare_payload(payload, work, versions, *, single_tile=False):
     stage_brand_assets(payload)
     stage_installer_docs(payload)
     stage_theme_previews(payload)
-    for graphics, paths in GRAPHICS.items():
-        subprocess.run([sys.executable, 'root-edition/build.py', '--output', str(payload / paths['root']), '--version', versions['root'], '--resolution', graphics,
-                        *(['--single-tile'] if single_tile else [])], cwd=ROOT, check=True)
+    stage_root_graphics(payload, versions['root'], single_tile=single_tile)
+    if fresh_pair is not None:
+        # Keep generation 2 catalog inputs out of the visible Desktop and C1
+        # selectors. Release assembly consumes only the archived candidate.
+        catalog = payload / 'pair-catalog'
+        catalog.mkdir()
+        stage_root_graphics(catalog, versions['root'], single_tile=True)
     keyfilter_guard = stage_c1_root(payload, work, versions['root'], scratch=scratch)
     subprocess.run([sys.executable, 'root-edition/build_updater.py', '--output', str(payload / 'root-updater')], cwd=ROOT, check=True)
-    stage_updater(payload)
+    if fresh_pair is None:
+        stage_updater(payload)
     subprocess.run([sys.executable,'system-updater/build.py','--output',str(payload/'system-updater'),
                     *(['--single-tile'] if single_tile else [])],cwd=ROOT,check=True)
-    stage_legacy_root_beta(payload, versions['root'], keyfilter_guard)
+    if fresh_pair is not None:
+        subprocess.run([sys.executable, 'system-updater/build.py', '--output',
+                        str(payload / 'pair-system-updater'), '--single-tile'], cwd=ROOT, check=True)
+    if fresh_pair is None:
+        stage_legacy_root_beta(payload, versions['root'], keyfilter_guard)
     if single_tile:
         from homebrew.build import build_tile
         for edition, name in package.TILE_FILES.items():
@@ -532,20 +616,29 @@ def _prepare_payload(payload, work, versions, *, single_tile=False):
                     target.write_bytes(path.read_bytes())
     manifest = {'schema': 1, 'launcher': 'launcher.ipk', 'helper': 'helper.ipk', 'graphics': GRAPHICS,
                 'legacy_root_beta': 'legacy-root-beta', 'ribbon': package.RIBBON_FILES,
-                'screensaver': package.SCREENSAVER_IPK,
+                'screensaver': package.SCREENSAVER_IPK, 'lightweight_media': 1,
                 'screensaver_version': json.loads((ROOT / 'screensaver/appinfo.json').read_text())['version'],
                 'home_version': json.loads(launcher['appinfo.json'])['version'],
                 'helper_version': versions['helper'],
                 'root_backends': ROOT_BACKENDS,
                 'files': {p.relative_to(payload).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in sorted(payload.rglob('*')) if p.is_file()}}
+    if fresh_pair is not None:
+        for key in ('legacy_root_beta', 'ribbon', 'screensaver', 'screensaver_version', 'lightweight_media'):
+            del manifest[key]
+        manifest.update(unified_no_root=True, canonical_root=True, pair_catalog=True,
+                        home_version=ids.HOME_VERSION, helper_version=ids.HELPER_VERSION)
     if single_tile:
         manifest['single_tile'] = {**package.TILE_FILES, 'version': versions['release']}
     (payload / 'payload.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
 
 
 @contextmanager
-def _payload_build(*, single_tile=False):
+def _payload_build(*, single_tile=False, unified_no_root=False, clean_install=False, freeze=False, desktop=False):
+    if clean_install and (single_tile or unified_no_root):
+        raise ValueError('Clean installation requires its dedicated installer')
+    if unified_no_root and single_tile:
+        raise ValueError('Unified pair requires the multi-tile Desktop build')
     work = ROOT / 'build/cytv'
     workspace = work / '.cytv-payload-build'
     if workspace.resolve() != workspace:
@@ -573,13 +666,29 @@ def _payload_build(*, single_tile=False):
             shutil.rmtree(attempts)
         attempts.mkdir()
         try:
-            staged = Path(tempfile.mkdtemp(dir=attempts)) / 'payload'
-            staged.mkdir()
+            attempt = Path(tempfile.mkdtemp(dir=attempts))
             versions = json.loads((ROOT / 'release-versions.json').read_text())
-            if single_tile:
-                _prepare_payload(staged, work, versions, single_tile=True)
+            if clean_install:
+                from homebrew.transition.desktop import build
+                if freeze and ((ROOT / 'dist').exists() or (ROOT / 'dist').is_symlink()):
+                    raise ValueError('Clean Desktop build requires an unused dist directory')
+                build(attempt / 'clean', freeze=freeze, desktop=desktop)
+                staged = attempt / 'clean/payload'
             else:
-                _prepare_payload(staged, work, versions)
+                staged = attempt / 'payload'
+                staged.mkdir()
+                if single_tile:
+                    _prepare_payload(staged, work, versions, single_tile=True)
+                else:
+                    _prepare_payload(staged, work, versions)
+            if unified_no_root:
+                directory = stage_unified_no_root_packages(staged)
+                manifest_path = staged / 'payload.json'
+                manifest = json.loads(manifest_path.read_bytes())
+                manifest['unified_no_root'] = True
+                for path in sorted(directory.iterdir()):
+                    manifest['files'][path.relative_to(staged).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+                manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
             package.verify_payload(staged)
             verify_release_versions(staged, versions)
             # Replace whole directories. Unlocked readers can briefly see
@@ -587,6 +696,8 @@ def _payload_build(*, single_tile=False):
             if output.exists():
                 output.rename(previous)
             staged.rename(output)
+            if clean_install and freeze:
+                (attempt / 'clean/dist').rename(ROOT / 'dist')
         except BaseException:
             if previous.exists() and not output.exists():
                 previous.rename(output)
@@ -609,8 +720,27 @@ def main():
     parser.add_argument('--payload-only', action='store_true', help='Build and verify TV assets, without freezing')
     parser.add_argument('--desktop', action='store_true', help='Also build the Windows GUI ZIP, macOS app or Debian package')
     parser.add_argument('--single-tile', action='store_true', help='Build the single-entry candidate installer payload')
+    parser.add_argument('--clean-install', action='store_true', help='Build the click.cytv installer and shared pair')
+    parser.add_argument('--unified-no-root', action='store_true',
+                        help='Include the clean pair in a multi-tile Desktop payload for integration testing')
+    parser.add_argument('--unified-no-root-output', type=Path,
+                        help='Build the shared Home and Helper in a separate unified-no-root subdirectory')
     args = parser.parse_args()
-    with _payload_build(single_tile=args.single_tile) as payload:
+    if args.clean_install:
+        if (args.single_tile or args.unified_no_root or args.unified_no_root_output is not None
+                or (args.payload_only and args.desktop)):
+            parser.error('Use --clean-install alone or with --payload-only or --desktop')
+        with _payload_build(clean_install=True, freeze=not args.payload_only, desktop=args.desktop) as payload:
+            print('Clean TV payload verified:', payload)
+        return
+    if args.unified_no_root and (args.single_tile or (args.payload_only and args.desktop)):
+        parser.error('--unified-no-root requires a multi-tile build, either --payload-only or a full build')
+    if args.unified_no_root_output is not None:
+        if args.single_tile or args.payload_only or args.desktop:
+            parser.error('Use --unified-no-root-output separately from full installer builds')
+        print(stage_unified_no_root_packages(args.unified_no_root_output))
+        return
+    with _payload_build(single_tile=args.single_tile, unified_no_root=args.unified_no_root) as payload:
         print('Public TV payload verified:', payload)
         if not args.payload_only:
             build_host(payload, args.desktop)

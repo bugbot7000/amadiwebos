@@ -73,6 +73,121 @@ class ResumeTests(unittest.TestCase):
         self.assertTrue(self.intent['enabled']);self.assertEqual(self.enables,1)
         self.assertEqual(self.finish(),{'status':'restored'});self.assertEqual(self.enables,1)
 
+    def pending_boot(self, reserved=True, healthy=True, owner='system-update'):
+        import persistent_health
+        cli=self.boot_cli()
+        # Keep the coordinator and runtime inside a private per-test directory.
+        parent=self.root
+        self.root=parent/'root'
+        self.root.mkdir(mode=0o700)
+        cli.d.STATE=self.root
+        state=parent/'clean-your-tv-installation'
+        state.mkdir(mode=0o700)
+        (state/'operation.json').write_text(json.dumps(dict(schema=1,id='c'*32,owner=owner,
+            stage='suspending',terminal=False,journal='transaction.json')))
+        system=parent/'clean-your-tv-system-updater'
+        system.mkdir(mode=0o700)
+        (system/'transaction.json').write_text(json.dumps(dict(id=self.tx,phase='suspending',edition='root')))
+        if reserved:guard.reserve(self.tx,self.root,self.uid)
+        self.enterContext(patch.object(cli.d,'safe_json',return_value={'transaction':'live'}))
+        self.enterContext(patch.object(cli.d,'active_guardian',return_value=healthy))
+        self.enterContext(patch.object(persistent_health,'authorized',return_value=True))
+        return cli
+
+    def test_boot_before_reservation_retains_active_choice(self):
+        cli=self.pending_boot(reserved=False)
+        self.assertEqual(cli.main('boot'),'guarded-intent-trial')
+        guard.reserve(self.tx,self.root,self.uid)
+        self.suspend()
+        self.assertTrue(guard.ticket(self.root,self.uid)['desired'])
+        self.assertEqual(self.finish(),{'status':'restored'})
+
+    def test_boot_after_reservation_still_allows_off(self):
+        cli=self.pending_boot()
+        self.assertEqual(cli.main('boot'),'guarded-intent-trial')
+        self.assertEqual(self.restores,0)
+        cli.main('restore')
+        self.suspend()
+        self.assertEqual(self.finish(),{'status':'cancelled'})
+
+    def test_repeated_boot_through_engine_handoff_and_rollback(self):
+        cli=self.pending_boot(reserved=False)
+        path=self.root.parent/'clean-your-tv-installation'/'operation.json'
+        operation=json.loads(path.read_text())
+        for owner,stages in [('system-engine',['reserving-'+'a'*64,'preparing','activating','migrating','handoff']),
+                             ('system-update',['preparing','downloading','backed-up','suspending','reserved','rolling-back'])]:
+            for stage in stages:
+                with self.subTest(stage=stage):
+                    path.write_text(json.dumps(dict(operation,owner=owner,stage=stage)))
+                    self.assertEqual(cli.main('boot'),'guarded-intent-trial')
+        self.assertEqual(self.restores,0)
+        self.assertTrue(self.intent['enabled'])
+
+    def bootstrap_boot(self, healthy=True):
+        cli=self.pending_boot(reserved=False, healthy=healthy)
+        state=self.root.parent/'clean-your-tv-installation'
+        system=self.root.parent/'clean-your-tv-system-updater'
+        (system/'transaction.json').unlink()
+        (system/'bootstrap.json').write_text(json.dumps(dict(phase='provisioning')))
+        path=state/'operation.json'
+        operation=dict(schema=1,id='c'*32,owner='system-bootstrap',stage='reserved',
+                       terminal=False,journal='bootstrap.json')
+        path.write_text(json.dumps(operation))
+        return cli,path,operation
+
+    def test_repeated_boot_during_system_registration_preserves_live_home(self):
+        cli,path,_=self.bootstrap_boot()
+        with self.bootstrap_lock(path):
+            for _ in range(2):
+                self.assertEqual(cli.main('boot'),'guarded-intent-trial')
+            self.assertTrue(self.intent['enabled'])
+            self.assertEqual((self.restores,self.enables),(0,0))
+            cli.main('restore')
+            self.assertFalse(self.intent['enabled'])
+            self.assertEqual(self.enables,0)
+
+    def bootstrap_lock(self,path):
+        import fcntl
+        lock=(path.parent/'ownership.lock').open('w')
+        self.addCleanup(lock.close)
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        return lock
+
+    def test_bootstrap_does_not_authorize_an_inactive_intent(self):
+        import persistent_health
+        cli,path,_=self.bootstrap_boot()
+        with self.bootstrap_lock(path),patch.object(persistent_health,'authorized',return_value=False):
+            self.assertEqual(cli.main('boot'),'restored')
+            self.assertEqual(self.enables,0)
+
+    def test_abandoned_system_registration_still_recovers(self):
+        cli,_,_=self.bootstrap_boot()
+        self.assertEqual(cli.main('boot'),'restored')
+
+    def test_system_registration_requires_healthy_guardian(self):
+        cli,path,_=self.bootstrap_boot(healthy=False)
+        with self.bootstrap_lock(path):
+            self.assertEqual(cli.main('boot'),'restored')
+
+    def test_system_registration_rejects_mismatched_evidence(self):
+        cli,path,operation=self.bootstrap_boot()
+        with self.bootstrap_lock(path):
+            for change in (dict(stage='installing'),dict(journal='transaction.json'),
+                           dict(terminal=True),dict(owner='remove'),dict(extra=True)):
+                with self.subTest(change=change):
+                    path.write_text(json.dumps(dict(operation,**change)))
+                    self.assertEqual(cli.main('boot'),'restored')
+            path.write_text(json.dumps(operation))
+            guard.reserve(self.tx,self.root,self.uid)
+            self.assertEqual(cli.main('boot'),'restored')
+
+    def test_stale_guardian_during_update_recovers(self):
+        self.assertEqual(self.pending_boot(healthy=False).main('boot'),'restored')
+        self.assertFalse(self.intent['enabled'])
+
+    def test_other_product_owner_does_not_defer_recovery(self):
+        self.assertEqual(self.pending_boot(reserved=False,owner='remove').main('boot'),'restored')
+
     def test_automatic_boot_during_update_preserves_home_resume(self):
         self.assert_boot_preserves_resume()
 

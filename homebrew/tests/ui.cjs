@@ -95,6 +95,7 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     'removeInstaller',
     'removeInstallerConfirm',
     'cleanRequestNotSaved',
+    'setupNotSaved',
     'cleanTileUnverified',
     'cleanContinueAfterRestart'
   );
@@ -183,9 +184,24 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
         window.calls = [];
         window.cleanRequests = [];
         window.model = state;
+        if (state.holdPoll) {
+          const schedule = window.setTimeout;
+          window.setTimeout = function (fn, ms, ...args) {
+            if (ms === 4000 || ms === 8000) {
+              window.pollNow = () => fn(...args);
+              return 0;
+            }
+            return schedule(fn, ms, ...args);
+          };
+        }
+        if (state.chooserRequired) window.CYTVHomeChooserRequired = true;
         if (state.candidate) window.InstallerCandidate = state.candidate;
         window.saved = ID;
-        if (state.savedOperation) {
+        if (
+          state.savedOperation &&
+          !(state.seedOnce && localStorage.getItem('cytv.test.seeded'))
+        ) {
+          if (state.seedOnce) localStorage.setItem('cytv.test.seeded', '1');
           localStorage.setItem('cytv.installer.operation', ID);
           if (state.edition === 'no-root' || state.savedEdition === 'no-root')
             localStorage.setItem(
@@ -197,8 +213,41 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
         window.PalmServiceBridge = function () {
           this.cancel = function () {};
           this.call = function (uri, raw) {
+            if (uri === 'luna://com.webos.applicationManager/launch') {
+              window.openedChooser = JSON.parse(raw).id;
+              this.onservicecallback(
+                JSON.stringify({ returnValue: !window.model.chooserDenied })
+              );
+              return;
+            }
             const command = JSON.parse(raw).command;
             window.calls.push(command);
+            if (command.includes(' inspect-progress ')) {
+              this.onservicecallback(
+                JSON.stringify({
+                  returnValue: true,
+                  stdoutString: JSON.stringify({
+                    state: 'checking',
+                    completed: window.model.count
+                  })
+                })
+              );
+              return;
+            }
+            if (window.model.count && command.includes(' inspect ')) {
+              window.finishCheck = () =>
+                this.onservicecallback(
+                  JSON.stringify({
+                    returnValue: true,
+                    stdoutString: JSON.stringify({
+                      state: 'no_root_ready',
+                      edition: 'no-root',
+                      candidate_sha256: SHA
+                    })
+                  })
+                );
+              return;
+            }
             let reply;
             if (
               window.model.execDenied ||
@@ -239,13 +288,19 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
                 restart_required: false,
                 can_resume: false
               };
+            } else if (command.includes(' no-root-resume ')) {
+              if (window.model.loseReply) {
+                this.onservicecallback(JSON.stringify({ returnValue: false }));
+                return;
+              }
+              reply = window.model.noRootStatus;
             } else if (command.includes(' no-root-start ')) {
               const operation = command.match(/--operation ([a-f0-9]+)/)[1];
               reply = {
                 state: 'pending',
                 edition: 'no-root',
                 operation,
-                stage: 'pairing'
+                stage: 'inventory'
               };
             } else if (command.includes(' no-root-status '))
               reply = window.model.noRootStatus;
@@ -253,7 +308,7 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
               reply = window.model.status || {
                 state: 'pending',
                 stage: 'root-deploy',
-                operation: ID,
+                operation: command.match(/--operation ([a-f0-9]+)/)[1],
                 action: 'install',
                 lease: LEASE
               };
@@ -322,7 +377,14 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
                 payload_sha256: window.model.pin,
                 superseded_no_root_operation: window.model.superseded,
                 active_operation: window.model.active || null,
-                runtime: window.model.runtime
+                runtime: window.model.runtime,
+                home_chooser: Object.hasOwn(window.model, 'homeChooser')
+                  ? window.model.homeChooser
+                  : {
+                      installed: false,
+                      launcher_active: false,
+                      external_home: false
+                    }
               };
             this.onservicecallback(
               JSON.stringify({
@@ -341,6 +403,34 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     return { context, page };
   }
   try {
+    await require('./interrupted.cjs')(fixture, ID);
+    const blockedSetup = await fixture(
+      {
+        state: 'no_root_unavailable',
+        edition: 'no-root',
+        code: 'existing-installation'
+      },
+      'ru'
+    );
+    await blockedSetup.page
+      .getByText(/Новая установка не началась/)
+      .waitFor({ timeout: 5000 });
+    await blockedSetup.context.close();
+    const watching = await fixture({ state: 'fresh', count: 3 });
+    await watching.page
+      .locator('[data-check=installer-payload][data-status=running]')
+      .waitFor({ timeout: 5000 });
+    assert.equal(await watching.page.locator('[data-status=pass]').count(), 3);
+    await watching.page.evaluate(() => {
+      window.model.count = 6;
+    });
+    await watching.page
+      .locator('[data-check=product-state][data-status=running]')
+      .waitFor({ timeout: 5000 });
+    assert.equal(await watching.page.locator('#install').count(), 0);
+    await watching.page.evaluate(() => window.finishCheck());
+    await watching.page.locator('#install').waitFor();
+    await watching.context.close();
     const fallback = await fixture({
       state: 'no_root_ready',
       edition: 'no-root'
@@ -350,6 +440,10 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     await fallback.page
       .locator('[data-confirm-action=no-root-install]')
       .waitFor();
+    assert.match(
+      await fallback.page.locator('#content').innerText(),
+      /No network pairing is required/
+    );
     await fallback.page.locator('#cancel').click();
     assert.equal(
       await fallback.page.evaluate(
@@ -362,8 +456,12 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     await fallback.page.locator('#install').click();
     await fallback.page.locator('#confirm').click();
     await fallback.page.locator('[data-screen=no-root-progress]').waitFor();
+    assert.equal(
+      await fallback.page.locator('#setup-checklist-title').innerText(),
+      'Install No-root'
+    );
     for (const [key, label] of [
-      ['no-root-pairing', 'Pair with webOS'],
+      ['no-root-pairing', 'Read TV data locally'],
       ['no-root-install', 'Install No-root components'],
       ['activate-home', 'Start Home Helper']
     ]) {
@@ -481,7 +579,7 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
           state: 'pending',
           edition: 'no-root',
           operation: ID,
-          stage: 'pairing'
+          stage: 'inventory'
         }
       },
       'ru',
@@ -502,8 +600,12 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
       0
     );
 
+    assert.equal(
+      await russianFallback.page.locator('#setup-checklist-title').innerText(),
+      'Установка No-root'
+    );
     for (const [key, label] of [
-      ['no-root-pairing', 'Сопряжение с webOS'],
+      ['no-root-pairing', 'Чтение данных телевизора'],
       ['no-root-install', 'Установка компонентов No-root'],
       ['activate-home', 'Запуск Home Helper']
     ]) {
@@ -538,7 +640,7 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     await p.locator('#install').focus();
     assert(
       (await p.evaluate(() => calls)).every((c) =>
-        c.endsWith(' inspect --prepare-supervisor')
+        / inspect --prepare-supervisor( --progress [a-f0-9]{32})?$/.test(c)
       ),
       'opening reviews the full installation'
     );
@@ -698,6 +800,7 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
         status: {
           state: 'complete',
           action: 'install',
+          operation: ID,
           current,
           activation: { state }
         }
@@ -773,6 +876,30 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     for (const [afterPrepare, screen, submits] of [
       [{ state: 'fresh', pin: SHA }, 'progress', 1],
       [
+        {
+          state: 'fresh',
+          pin: SHA,
+          homeChooser: {
+            installed: false,
+            launcher_active: false,
+            external_home: false
+          }
+        },
+        'progress',
+        1
+      ],
+      [{ state: 'fresh', pin: SHA, homeChooser: null }, 'review', 0],
+      // Stop after preparation when ownership changes or cannot be verified.
+      [
+        {
+          state: 'fresh',
+          pin: SHA,
+          homeChooser: { installed: true, launcher_active: false }
+        },
+        'review',
+        0
+      ],
+      [
         { state: 'fresh', pin: SHA, migrateAvailable: true },
         'existing-installation',
         0
@@ -796,6 +923,8 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
         afterPrepare
       });
       const page = prepared.page;
+      await page.waitForSelector('#install');
+      assert.equal(await page.locator('[role=radio]').count(), 0);
       await page.locator('#install').click();
       assert(
         (await page.evaluate(() => calls)).every((call) =>
@@ -803,7 +932,12 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
         )
       );
       await page.locator('#confirm').click();
-      await page.waitForSelector('[data-screen="' + screen + '"]');
+      await page.waitForFunction(
+        (expected) =>
+          window.calls.some((c) => c.includes(' install ')) ||
+          document.querySelector('[data-screen="' + expected + '"]'),
+        screen
+      );
       const calls = await page.evaluate(() => window.calls);
       assert.equal(
         calls.filter((call) => call.endsWith('prepare-runtime')).length,
@@ -811,6 +945,7 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
       );
       const installs = calls.filter((call) => call.includes(' install '));
       assert.equal(installs.length, submits);
+      await page.waitForSelector('[data-screen="' + screen + '"]');
       if (submits) {
         assert(installs[0].includes('--prepare-supervisor'));
         assert(installs[0].includes('--activate-after-install'));
@@ -821,6 +956,400 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
       }
       await prepared.context.close();
     }
+    // Without Chooser, only direct activation is available.
+    f = await fixture({
+      state: 'fresh',
+      pin: SHA,
+      homeChooser: {
+        installed: false,
+        launcher_active: false,
+        external_home: false
+      }
+    });
+    await f.page.waitForSelector('#install');
+    assert.equal(await f.page.locator('#install-home-chooser').count(), 0);
+    assert.equal(await f.page.locator('[role=radio]').count(), 0);
+    assert.equal(
+      (await f.page.textContent('#install')).trim(),
+      'Install and activate'
+    );
+    await f.context.close();
+    f = await fixture({
+      state: 'fresh',
+      pin: SHA,
+      homeChooser: {
+        installed: true,
+        launcher_active: false,
+        external_home: false
+      }
+    });
+    p = f.page;
+    await p.waitForSelector('#install-home-chooser');
+    assert.equal(await p.locator('[role=radio],#install').count(), 0);
+    await p.locator('#install-home-chooser').click();
+    await p.locator('#confirm').click();
+    await p.waitForFunction(() =>
+      window.calls.some((c) => c.includes(' install '))
+    );
+    const submitted = (await p.evaluate(() => calls)).filter((c) =>
+      c.includes(' install ')
+    );
+    assert.equal(submitted.length, 1);
+    assert(submitted[0].endsWith('--home-chooser'));
+    assert(!submitted[0].includes('--activate-after-install'));
+    await f.context.close();
+    f = await fixture({
+      state: 'installed',
+      versions: { root: '1.2.3' },
+      homeChooser: {
+        installed: true,
+        launcher_active: false,
+        external_home: false,
+        cytv_selected: true
+      }
+    });
+    await f.page.waitForSelector('[data-screen="installed"]');
+    assert.equal(
+      await f.page.locator('#activate').count(),
+      0,
+      'an old manual selection cannot reclaim Home'
+    );
+    await f.context.close();
+    for (const homeChooser of [
+      null,
+      {},
+      { installed: false, launcher_active: null },
+      { installed: true, launcher_active: null }
+    ]) {
+      f = await fixture({ state: 'fresh', pin: SHA, homeChooser });
+      p = f.page;
+      await p.waitForSelector('[data-screen="review"]');
+      assert.equal(
+        await p.locator('#install,#install-home-chooser').count(),
+        0
+      );
+      assert.equal(
+        await p.evaluate(() => document.activeElement.id),
+        'refresh'
+      );
+      await p.keyboard.press('Enter');
+      await p.waitForFunction(
+        () => window.calls.filter((c) => c.includes(' inspect')).length >= 2
+      );
+      assert(
+        !(await p.evaluate(() => calls)).some((c) => c.includes(' install '))
+      );
+      await f.context.close();
+    }
+    for (const homeChooser of [
+      null,
+      { installed: true, launcher_active: false, external_home: false }
+    ]) {
+      f = await fixture({
+        state: 'installed',
+        versions: { root: '1.2.3' },
+        homeChooser
+      });
+      await f.page.waitForSelector('[data-screen="installed"]');
+      assert.equal(await f.page.locator('#activate').count(), 0);
+      await f.context.close();
+    }
+    f = await fixture({
+      state: 'fresh',
+      pin: SHA,
+      chooserRequired: true,
+      homeChooser: {
+        installed: false,
+        launcher_active: false,
+        external_home: false
+      }
+    });
+    await f.page.waitForSelector('[data-screen="review"]');
+    assert.equal(
+      await f.page.locator('#install,#install-home-chooser').count(),
+      0
+    );
+    assert(
+      (await f.page.textContent('main')).includes(
+        'Install and open Home Chooser'
+      )
+    );
+    await f.context.close();
+    f = await fixture({
+      state: 'fresh',
+      pin: SHA,
+      homeChooser: {
+        installed: true,
+        launcher_active: true,
+        external_home: false
+      }
+    });
+    p = f.page;
+    await p.waitForSelector('#open-chooser');
+    assert.equal(await p.locator('#refresh').count(), 0);
+    assert.equal(
+      await p.evaluate(() => document.activeElement.id),
+      'open-chooser'
+    );
+    assert.equal(
+      await p.locator('#open-chooser').innerText(),
+      'Open Home Chooser'
+    );
+    assert.equal(await p.locator('[role=radio]').count(), 0);
+    assert.equal(await p.locator('#install').count(), 0);
+    await p.locator('#open-chooser').click();
+    assert.equal(
+      await p.evaluate(() => window.openedChooser),
+      'org.webosbrew.homechooser'
+    );
+    await p.evaluate(() => {
+      window.model.homeChooser.launcher_active = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await p.waitForSelector('#install-home-chooser');
+    assert.equal(await p.locator('#install').count(), 0);
+    assert(
+      !(await p.evaluate(() => calls)).some((c) => c.includes(' install '))
+    );
+    await f.context.close();
+    // Returning from Chooser offers installation only after LG Home is selected.
+    f = await fixture({
+      state: 'chooser_setup',
+      pin: SHA,
+      homeChooser: { installed: true, launcher_active: true }
+    });
+    p = f.page;
+    await p.waitForSelector('[data-screen="review"]');
+    assert.equal(
+      await p.locator('#install,#install-home-chooser,#refresh').count(),
+      0
+    );
+    assert((await p.textContent('main')).includes('select LG Home'));
+    await p.evaluate(() => {
+      window.model.state = 'fresh';
+      window.model.homeChooser = {
+        installed: true,
+        launcher_active: false,
+        external_home: false
+      };
+    });
+    await p.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange'))
+    );
+    await p.waitForSelector('#install-home-chooser');
+    assert.equal(await p.locator('#install').count(), 0);
+    assert.equal(
+      await p.evaluate(() => document.activeElement.id),
+      'install-home-chooser'
+    );
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('[data-screen="confirm"]');
+    await p.locator('#confirm').click();
+    await p.waitForFunction(() =>
+      window.calls.some((c) => c.includes(' install '))
+    );
+    const chooserInstall = (await p.evaluate(() => calls)).find((c) =>
+      c.includes(' install ')
+    );
+    assert(chooserInstall.endsWith(' --prepare-supervisor --home-chooser'));
+    assert(!chooserInstall.includes('--activate-after-install'));
+    await f.context.close();
+    // A verified Home Chooser install has no activation to finish: its
+    // completion retires the saved request and remembers Root (#997).
+    f = await fixture({
+      state: 'installed',
+      versions: { root: '1.2.3' },
+      savedOperation: true,
+      seedOnce: true,
+      homeChooser: {
+        installed: true,
+        launcher_active: false,
+        external_home: true
+      },
+      status: {
+        operation: ID,
+        action: 'install',
+        stage: 'complete',
+        state: 'complete',
+        code: 'verified',
+        home_manager: 'home-chooser',
+        result: { external_home: 'home-chooser', home_changed: false }
+      }
+    });
+    p = f.page;
+    await p.waitForSelector('[data-screen="installed"]');
+    assert.equal(
+      await p.evaluate(() => localStorage.getItem('cytv.installer.operation')),
+      null
+    );
+    assert.equal(
+      await p.evaluate(() => localStorage.getItem('cytv.tile.home')),
+      'root'
+    );
+    assert.equal(await p.locator('#open-chooser').count(), 1);
+    assert.equal(await p.locator('#refresh').count(), 0);
+    // Reopening with the same local storage stays on the installed Root tile.
+    await p.reload();
+    await p.waitForSelector('[data-screen="installed"]');
+    assert(
+      !(await p.evaluate(() => calls)).some((c) => c.includes(' status ')),
+      'no saved request is read again'
+    );
+    assert.equal(
+      await p.evaluate(() => localStorage.getItem('cytv.tile.home')),
+      'root'
+    );
+    await f.context.close();
+    // The receipt can outlive Root, for example after removal from a computer.
+    // Without Root, both openings of the tile lead to setup, never to launch.
+    f = await fixture({
+      state: 'fresh',
+      pin: SHA,
+      savedOperation: true,
+      seedOnce: true,
+      homeChooser: { installed: true, launcher_active: false },
+      status: {
+        operation: ID,
+        action: 'install',
+        stage: 'complete',
+        state: 'complete',
+        code: 'verified',
+        current: false,
+        home_manager: 'home-chooser',
+        result: { external_home: 'home-chooser', home_changed: false }
+      }
+    });
+    p = f.page;
+    for (const opening of ['first', 'second']) {
+      if (opening === 'second') await p.goto('https://cytv.test/index.html');
+      await p.waitForURL(/\/setup\.html/);
+      await p.waitForSelector('#install-home-chooser');
+      assert.deepStrictEqual(
+        await p.evaluate(() => [
+          localStorage.getItem('cytv.installer.operation'),
+          localStorage.getItem('cytv.tile.home')
+        ]),
+        [null, null],
+        opening + ' opening'
+      );
+    }
+    await f.context.close();
+    // Root can also be removed from a computer after the tile has already
+    // remembered it. Returning from Chooser must clear that launch target without a receipt.
+    f = await fixture({
+      state: 'installed',
+      versions: { root: '1.2.3' },
+      homeChooser: {
+        installed: true,
+        launcher_active: true,
+        external_home: true
+      }
+    });
+    p = f.page;
+    await p.waitForSelector('#open-chooser');
+    assert.equal(
+      await p.evaluate(() => localStorage.getItem('cytv.tile.home')),
+      'root'
+    );
+    await p.evaluate((pin) => {
+      window.model = {
+        state: 'fresh',
+        pin,
+        homeChooser: { installed: true, launcher_active: false }
+      };
+    }, SHA);
+    await p.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange'))
+    );
+    await p.waitForSelector('#install-home-chooser');
+    assert.equal(
+      await p.evaluate(() => localStorage.getItem('cytv.tile.home')),
+      null
+    );
+    await f.context.close();
+    f = await fixture({
+      state: 'installed',
+      versions: { root: '1.2.3' },
+      homeChooser: {
+        installed: true,
+        launcher_active: false,
+        external_home: true
+      }
+    });
+    await f.page.waitForSelector('[data-screen="installed"]');
+    await f.page.evaluate(() => {
+      window.model.chooserDenied = true;
+    });
+    await f.page.locator('#open-chooser').click();
+    assert.equal(
+      await f.page.locator('#hint').textContent(),
+      'Open Home Chooser manually.'
+    );
+    assert.equal(await f.page.locator('#activate').count(), 0);
+    assert(
+      (await f.page.textContent('main')).includes(
+        'Home Chooser manages the Home button'
+      )
+    );
+    await f.context.close();
+    f = await fixture({
+      state: 'installed',
+      versions: { root: '1.2.3' },
+      homeChooser: {
+        installed: true,
+        launcher_active: true,
+        external_home: true
+      }
+    });
+    await f.page.waitForSelector('[data-screen="installed"]');
+    p = f.page;
+    assert.equal(await p.locator('#refresh,#restore,#activate').count(), 0);
+    assert(!(await p.textContent('main')).includes('Another launcher'));
+    await p.evaluate(() => {
+      window.model.homeChooser.root_selected = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await p.waitForFunction(() =>
+      document.body.innerText.includes('Another launcher')
+    );
+    assert((await p.textContent('main')).includes('Clean Your TV Home'));
+    assert.equal(
+      await p.evaluate(() => document.activeElement.id),
+      'open-chooser'
+    );
+    await p.keyboard.press('Enter');
+    assert.equal(
+      await p.evaluate(() => window.openedChooser),
+      'org.webosbrew.homechooser'
+    );
+    await p.evaluate(() => {
+      window.model.homeChooser.root_selected = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await p.waitForFunction(() =>
+      document.body.innerText.includes('Clean Your TV Home is selected')
+    );
+    assert.equal(await p.locator('#activate,#restore,#refresh').count(), 0);
+    assert(!(await p.textContent('main')).includes('Another launcher'));
+    assert(
+      (await p.evaluate(() => calls)).every((c) => c.includes(' inspect'))
+    );
+    await p.evaluate(() => {
+      window.model.homeChooser.launcher_active = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await p.waitForSelector('#restore');
+    assert.equal(await p.locator('#refresh').count(), 0);
+    await p.reload();
+    await p.waitForSelector('#open-chooser');
+    await f.page.locator('#remove').click();
+    await f.page.waitForSelector('[data-screen="confirm"]');
+    assert(
+      (await f.page.textContent('main')).includes(
+        'Select LG Home in Home Chooser before removing Clean Your TV'
+      )
+    );
+    await f.context.close();
     f = await fixture({
       state: 'installed',
       versions: { root: '1.2.3', 'root-updater': '2.3.4' }
@@ -840,7 +1369,11 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     await p.keyboard.press('Escape');
     assert.equal(await p.evaluate(() => document.activeElement.id), 'remove');
     await f.context.close();
-    f = await fixture({ state: 'installed', loseCleanReply: true });
+    f = await fixture({
+      state: 'installed',
+      checks: { 'homebrew-access': 'pass' },
+      loseCleanReply: true
+    });
     p = f.page;
     await p.locator('#remove').click();
     await p.locator('#confirm').click();
@@ -868,6 +1401,35 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
       'uninstall'
     );
     await p.locator('#back').click();
+    // Access can change after inspection while a removal receipt is retained.
+    await p.evaluate(() => (model.execDenied = true));
+    await p.locator('#refresh').click();
+    await removal.locator('#save-report').waitFor();
+    assert.match(await removal.textContent(), /0\.8\.0/);
+    assert.equal(
+      await removal.locator('#continue-removal,#remove-installer').count(),
+      0
+    );
+    await p.locator('#save-report').click();
+    const deniedRemoval = JSON.parse(
+      await p.locator('#diagnostic-json').textContent()
+    );
+    assert.equal(deniedRemoval.action, 'uninstall');
+    assert.equal(deniedRemoval.phase, 'homebrew-access');
+    assert.equal(deniedRemoval.reason_code, 'homebrew_exec_denied');
+    assert.equal(deniedRemoval.checks['homebrew-access'], 'fail');
+    await p.locator('#back').click();
+    await p.locator('#refresh').click();
+    assert.deepEqual(
+      (await p.evaluate(() => calls))
+        .slice(1)
+        .map((cmd) => cmd.split('bootstrap.js ')[1]),
+      [
+        'homebrew-remove --operation ' + cleanId,
+        'homebrew-remove-status --operation ' + cleanId,
+        'homebrew-remove-status --operation ' + cleanId
+      ]
+    );
     await p.reload();
     await p.waitForSelector('[data-clean-stage="requested"]');
     assert.deepEqual(await p.evaluate(() => cleanRequests), [
@@ -968,6 +1530,20 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     });
     await p.locator('#remove-installer').click();
     await p.waitForSelector('[data-confirm-action="remove-installer"]');
+    await p.evaluate(() => (model.execDenied = true));
+    await p.locator('#confirm').click();
+    await removal.locator('#save-report').waitFor();
+    assert.match(await removal.textContent(), /0\.8\.0/);
+    assert.equal(await p.locator('#remove-installer').count(), 0);
+    await p.evaluate(() => (model.execDenied = false));
+    await p.locator('#refresh').click();
+    await p.locator('#remove-installer').waitFor();
+    assert.deepEqual((await p.evaluate(() => cleanRequests)).at(-1), {
+      action: 'homebrew-remove-status',
+      operation: cleanId,
+      saved: cleanId
+    });
+    await p.locator('#remove-installer').click();
     await p.locator('#confirm').click();
     await p.waitForFunction(
       () => cleanRequests.at(-1).action === 'homebrew-remove-tile'
@@ -1086,11 +1662,8 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     );
     assert.ok(decoded, 'the production QR is decodable');
     const reportUrl = new URL(decoded.data);
-    assert.equal(reportUrl.origin, 'https://razdva122.github.io');
-    assert.equal(
-      reportUrl.pathname,
-      '/clean-your-tv-lg-webos/support/homebrew/'
-    );
+    assert.equal(reportUrl.origin, 'https://cytv.click');
+    assert.equal(reportUrl.pathname, '/support/homebrew/');
     assert.equal(reportUrl.search, '');
     assert.deepEqual(
       require('../app/report-format.js').decode(reportUrl.hash),
@@ -1176,6 +1749,7 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
       p = f.page;
       await p.waitForSelector('[data-screen="homebrew-access"]');
       assert((await p.locator('#content').textContent()).includes('0.8.0'));
+      assert.equal(await p.locator('#diagnostic-next').count(), 0);
       assert((await p.locator('#content').textContent()).includes('Android'));
       assert.equal(
         await p
@@ -1204,12 +1778,15 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
       await p.locator('#refresh').click();
       assert(
         (await p.evaluate(() => calls)).every((c) =>
-          c.endsWith(' inspect --prepare-supervisor')
+          / inspect --prepare-supervisor( --progress [a-f0-9]{32})?$/.test(c)
         ),
         'retry only inspects'
       );
       await p.evaluate(() => {
-        model = { state: 'fresh', status: { state: 'unknown' } };
+        model = {
+          state: 'fresh',
+          status: { state: 'unknown', operation: window.saved }
+        };
       });
       await p.locator('#refresh').click();
       await p.waitForSelector(
@@ -1262,7 +1839,7 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     assert.equal(await p.locator('#restore,#resume').count(), 0);
     await p.evaluate(() => {
       model.denyStatus = false;
-      model.status = { state: 'unknown' };
+      model.status = { state: 'unknown', operation: window.saved };
     });
     await p.locator('#refresh').click();
     await p.waitForSelector('[data-screen="recovery"]');
@@ -1296,7 +1873,12 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
     f = await fixture({
       state: 'installed',
       versions: { root: '1.2.3', 'root-updater': '2.3.4' },
-      status: { state: 'complete', current: false, action: 'install' }
+      status: {
+        state: 'complete',
+        current: false,
+        action: 'install',
+        operation: ID
+      }
     });
     p = f.page;
     await p.waitForSelector('#activate');
@@ -1369,6 +1951,36 @@ const SOURCE_APP = path.resolve(__dirname, '../app'),
           );
           await p.screenshot({ path: dest });
           console.log('SCREENSHOT', dest, JSON.stringify(metrics));
+        }
+        await p.evaluate(() => {
+          model.homeChooser = {
+            installed: true,
+            external_home: true,
+            launcher_active: true,
+            root_selected: false
+          };
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await p.waitForSelector('#open-chooser');
+        assert.equal(await p.locator('#refresh,#activate,#restore').count(), 0);
+        const box = await p.locator('#open-chooser').boundingBox();
+        assert(
+          box.x >= 0 &&
+            box.x + box.width <= size.width &&
+            box.y >= 0 &&
+            box.y + box.height <= size.height,
+          locale + ' Home Chooser action visible'
+        );
+        if (locale === 'ru') {
+          assert.equal(
+            await p.locator('#open-chooser').innerText(),
+            'Открыть Home Chooser'
+          );
+          assert(
+            (await p.textContent('main')).includes(
+              'Сейчас выбран другой лаунчер.'
+            )
+          );
         }
         await p.evaluate(() => {
           model.execDenied = true;

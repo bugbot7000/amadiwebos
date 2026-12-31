@@ -128,6 +128,9 @@ def verify_embedded(data, versions, *, allow_legacy=False):
             raise ValueError('Embedded payload hash mismatch: ' + name)
     if manifest['home_version'] != versions['home'] or manifest['helper_version'] != versions['helper'] or json.loads(data('root/release.json'))['version'] != versions['root']:
         raise ValueError('Embedded payload version mismatch')
+    if 'canonical_root' in manifest:
+        from homebrew.transition.desktop import verify_embedded as verify_clean
+        return verify_clean(data, manifest, versions)
     root = json.loads(data('root/bundle.json'))['package']
     for filename, app, key in [('launcher.ipk', 'com.gathin.tvhome', 'home'), ('helper.ipk', 'com.local.nativehome', 'helper'), ('root/' + root, package.ROOT_APP, 'root')]:
         info = json.loads(package.data_files(data(filename))['usr/palm/applications/' + app + '/appinfo.json'])
@@ -146,6 +149,18 @@ def verify_embedded(data, versions, *, allow_legacy=False):
                 if name not in manifest['files']:raise ValueError('Unhashed embedded graphics package')
                 info=json.loads(package.data_files(data(name))['usr/palm/applications/'+app+'/appinfo.json'])
                 if info.get('id')!=app or info.get('version')!=versions['root' if kind=='root' else 'home'] or info.get('resolution')!=graphics:raise ValueError('Embedded graphics resolution/version mismatch')
+    if 'legacy_root_beta' in manifest or any(name.startswith('legacy-root-beta/') for name in manifest['files']):
+        from cytv.root_policy import LEGACY_VARIANT, verify_root_build
+        prefix = 'legacy-root-beta/'
+        if manifest.get('legacy_root_beta') != prefix[:-1] or prefix + 'payload.json' not in manifest['files']:
+            raise ValueError('Missing Root compatibility manifest')
+        nested = json.loads(data(prefix + 'payload.json'))
+        if any(manifest['files'].get(prefix + name) != digest for name, digest in nested['files'].items()):
+            raise ValueError('Root compatibility inventory mismatch')
+        compatibility = verify_root_build(lambda name: data(prefix + name), nested, versions['root'], variant=LEGACY_VARIANT)
+        standard = verify_root_build(data, manifest, versions['root'], variant=None)
+        if compatibility != standard or standard['root-updater'] != versions['updater']:
+            raise ValueError('Embedded Root updater versions differ between runtimes or release metadata')
     return len(manifest['files'])
 
 
@@ -195,7 +210,36 @@ def verify_android_package(path, report, versions, commit, *, allow_legacy=False
         return verify_embedded(lambda name: archive.read('assets/payload/' + name), versions, allow_legacy=allow_legacy)
 
 
-def assemble_homebrew(artifacts, output, approval, desktop_payload):
+def verify_homebrew_reference(reference, versions, stable, contents):
+    """Match both editions to the independent single-tile desktop from this run."""
+    from homebrew.build import APP_PREFIX, desktop_components, desktop_parity, desktop_component_hashes
+    package.verify_payload(reference)
+    builder = runpy.run_path(str(ROOT / 'scripts/build-cytv.py'))
+    builder['verify_release_versions'](reference, versions)
+    components = desktop_components(reference)
+    manifest = json.loads(components['payload.json'])
+    if manifest.get('single_tile') != {**package.TILE_FILES, 'version': versions['release']}:
+        raise ValueError('Matching single-tile desktop payload required')
+    hashes = desktop_parity(components, contents)
+    # The visible desktop shares every file except its three generation-specific apps.
+    shared = desktop_component_hashes(stable)
+    if set(hashes) != set(shared):
+        raise ValueError('Desktop component inventory mismatch')
+    for name in hashes.keys() - {'helper.ipk', 'launcher.ipk', 'launcher-720p.ipk'}:
+        if components[name] != stable[name]:
+            raise ValueError('Shared desktop component mismatch: ' + name)
+    prefix = APP_PREFIX + 'payload/'
+    packages = json.loads(contents[prefix + 'manifest.json'])['packages']
+    for component, folder in [('root', 'root'), ('root-updater', 'root-updater'), ('supervisor', 'system-updater')]:
+        name = package.safe_name(packages[component])
+        path = folder + '/' + name
+        raw = contents[prefix + component + '/' + name]
+        if (hashlib.sha256(raw).hexdigest() != manifest['files'].get(path)
+                or raw != (reference / path).read_bytes()):
+            raise ValueError('Homebrew differs from single-tile desktop: ' + path)
+
+
+def assemble_homebrew(artifacts, output, approval, desktop_payload, *, versions=None):
     """Unaccepted CI artifacts never enter the public release asset directory."""
     if approval is None: return None
     gate=runpy.run_path(str(ROOT / 'scripts/homebrew-manifest.py'))
@@ -210,7 +254,11 @@ def assemble_homebrew(artifacts, output, approval, desktop_payload):
     contents = installer_files(raw)
     # Legacy Root-only releases have no No-root product to compare.
     if any(name.startswith(APP_PREFIX + 'payload/no-root/') for name in contents):
-        desktop_parity(desktop_payload, contents)
+        if versions is None:
+            desktop_parity(desktop_payload, contents)
+        else:
+            verify_homebrew_reference(artifacts / 'cytv-homebrew-desktop-reference',
+                                      versions, desktop_payload, contents)
     (output/name).write_bytes(raw)
     (output/gate['MANIFEST_NAME']).write_bytes(metadata)
     return approval
@@ -225,27 +273,31 @@ def write_outer_archives(payload, staging, output, versions, commit):
         ['git', 'show', '-s', '--format=%ct', commit], cwd=ROOT, text=True))
     zip_timestamp = datetime.fromtimestamp(timestamp, timezone.utc).timetuple()[:6]
     note = 'docs/RELEASE-' + versions['release'] + '.md'
-    entries = {
-        'com.gathin.tvhome_' + versions['home'] + '_all.ipk': payload / 'launcher.ipk',
-        'com.gathin.tvhome_' + versions['home'] + '_720p_all.ipk': payload / 'launcher-720p.ipk',
-        'com.local.nativehome_' + versions['helper'] + '_arm.ipk': payload / 'helper.ipk',
-        'com.cleanyourtv.updater_' + versions['updater'] + '_all.ipk': payload / 'updater.ipk',
-    }
     manifest = json.loads((payload / 'payload.json').read_bytes())
-    if 'ribbon' in manifest:
-        if manifest['ribbon'] != package.RIBBON_FILES:
-            raise ValueError('Unexpected No-root Ribbon variants')
-        for resolution, filename in package.RIBBON_FILES.items():
-            suffix = '_720p_all.ipk' if resolution == '1280x720' else '_all.ipk'
-            entries[package.RIBBON_APP + '_' + versions['home'] + suffix] = payload / filename
-    entries.update({name: ROOT / name for name in (
-        'docs/MANUAL_INSTALL.md', 'docs/INSTALL.md', 'docs/CLI.md', note, 'LICENSE',
-        'THIRD_PARTY_NOTICES.md', 'scripts/update-permissions.cjs',
-        'scripts/lib/update-permissions.cjs', 'updater-service/permissions.js',
-    )})
-    for path in (payload / 'system-updater').rglob('*'):
-        if path.is_file():
-            entries[path.relative_to(payload).as_posix()] = path
+    if manifest.get('pair_catalog') is True:
+        from homebrew.transition.archives import zip_entries
+        entries = zip_entries(payload, versions)
+    else:
+        entries = {
+            'com.gathin.tvhome_' + versions['home'] + '_all.ipk': payload / 'launcher.ipk',
+            'com.gathin.tvhome_' + versions['home'] + '_720p_all.ipk': payload / 'launcher-720p.ipk',
+            'com.local.nativehome_' + versions['helper'] + '_arm.ipk': payload / 'helper.ipk',
+            'com.cleanyourtv.updater_' + versions['updater'] + '_all.ipk': payload / 'updater.ipk',
+        }
+        if 'ribbon' in manifest:
+            if manifest['ribbon'] != package.RIBBON_FILES:
+                raise ValueError('Unexpected No-root Ribbon variants')
+            for resolution, filename in package.RIBBON_FILES.items():
+                suffix = '_720p_all.ipk' if resolution == '1280x720' else '_all.ipk'
+                entries[package.RIBBON_APP + '_' + versions['home'] + suffix] = payload / filename
+        entries.update({name: ROOT / name for name in (
+            'docs/MANUAL_INSTALL.md', 'docs/INSTALL.md', 'docs/CLI.md', note, 'LICENSE',
+            'THIRD_PARTY_NOTICES.md', 'scripts/update-permissions.cjs',
+            'scripts/lib/update-permissions.cjs', 'updater-service/permissions.js',
+        )})
+        for path in (payload / 'system-updater').rglob('*'):
+            if path.is_file():
+                entries[path.relative_to(payload).as_posix()] = path
 
     zip_path = output / ('clean-your-tv-no-root-' + versions['home'] + '.zip')
     with zipfile.ZipFile(zip_path, 'w') as archive:
@@ -347,22 +399,41 @@ def _assemble_assets(artifacts, output, versions, commit, build_commit):
             path = payload / package.safe_name(name); path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(raw)
         package.verify_payload(payload)
         builder['verify_release_versions'](payload, versions)
-        system_builder = runpy.run_path(str(ROOT / 'system-updater/build.py'))
         note = 'docs/RELEASE-' + versions['release'] + '.md'
-        system_manifests=system_builder['prepare_release'](payload, output, 'v'+versions['release'], (ROOT / note).read_text()[:3800])
-        system_files={c['url'].rsplit('/',1)[1] for manifest in system_manifests.values() for c in manifest['components']}
-        runpy.run_path(str(ROOT/'scripts/prepare-release.py'))['verify_system_assets'](
-            system_manifests,{'tag':'v'+versions['release'],'versions':versions},
-            {name:(output/name).read_bytes() for name in system_files})
+        archive_info = {}
+        clean = json.loads(arm_payload['payload.json']).get('pair_catalog') is True
+        if clean:
+            from homebrew.transition import archives
+            catalog = tmp / 'unsigned'
+            archives.prepare_catalog(payload, catalog, versions)
+            expected = {p.name: p.read_bytes() for p in catalog.iterdir()}
+        else:
+            system_builder = runpy.run_path(str(ROOT / 'system-updater/build.py'))
+            system_manifests=system_builder['prepare_release'](payload, output, 'v'+versions['release'], (ROOT / note).read_text()[:3800])
+            system_files={c['url'].rsplit('/',1)[1] for manifest in system_manifests.values() for c in manifest['components']}
+            runpy.run_path(str(ROOT/'scripts/prepare-release.py'))['verify_system_assets'](
+                system_manifests,{'tag':'v'+versions['release'],'versions':versions},
+                {name:(output/name).read_bytes() for name in system_files})
         staging = tmp / ('clean-your-tv-root-' + versions['root']); staging.mkdir()
         source = subprocess.check_output(['git', 'archive', commit], cwd=ROOT)
         with tarfile.open(fileobj=io.BytesIO(source)) as archive: archive.extractall(staging, filter='data')
         (staging / 'build').mkdir()
-        shutil.copytree(payload / 'root', staging / 'build/root-candidate')
-        shutil.copytree(payload / 'root-720p', staging / 'build/root-candidate-720p')
-        shutil.copytree(payload / 'root-updater', staging / 'build/root-updater')
-        shutil.copytree(payload / 'system-updater', staging / 'build/system-updater')
+        if clean:
+            archives.stage_root(payload, staging / 'build')
+        else:
+            shutil.copytree(payload / 'root', staging / 'build/root-candidate')
+            shutil.copytree(payload / 'root-720p', staging / 'build/root-candidate-720p')
+            shutil.copytree(payload / 'root-updater', staging / 'build/root-updater')
+            shutil.copytree(payload / 'system-updater', staging / 'build/system-updater')
         write_outer_archives(payload, staging, output, versions, commit)
+        if clean:
+            archive_info = {'product_schema': 2, 'archive_sha256': archives.archive_hashes(output, versions),
+                            'system_engine': json.loads(expected['system-bootstrap-manifest.json'])['engine']}
+            archives.verify_archives(output, {**archive_info, 'versions': versions, 'tag': 'v' + versions['release'],
+                                              'source_commit': commit}, expected_files=expected)
+            for name, raw in expected.items():
+                with (output / name).open('xb') as stream:
+                    stream.write(raw)
     shutil.copyfile(ROOT / note, output / 'RELEASE-NOTES.md')
     build_run = os.environ.get('SOURCE_BUILD_RUN', os.environ.get('GITHUB_RUN_ID', ''))
     info = {'graphics': builder['GRAPHICS'], 'tag': 'v' + versions['release'], 'source_commit': commit, 'build_source_commit': build_commit or commit, 'versions': versions,
@@ -372,11 +443,14 @@ def _assemble_assets(artifacts, output, versions, commit, build_commit):
             'embedded_payload_verification': checks,
             'hardware_evidence': json.loads((ROOT / 'release-plan.json').read_text()).get('acceptance', 'No physical acceptance recorded.'),
             'acceptance_build': json.loads((ROOT / 'release-plan.json').read_text()).get('acceptance_build')}
-    approval = assemble_homebrew(artifacts, output, selected_homebrew_approval(), arm_payload)
+    info.update(archive_info)
+    approval = assemble_homebrew(artifacts, output, selected_homebrew_approval(), arm_payload, versions=versions)
     bootstrap = output / 'system-bootstrap-manifest.json'
     if bootstrap.exists():
         info['system_engine'] = json.loads(bootstrap.read_text())['engine']
     if approval is not None: info['homebrew'] = approval
+    from homebrew.transition.release import assemble as assemble_catalogs
+    assemble_catalogs(ROOT, artifacts, output, info, arm_payload)
     (output / 'BUILD-INFO.json').write_text(json.dumps(info, indent=2) + '\n')
     (output / 'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in sorted(output.iterdir())))
 

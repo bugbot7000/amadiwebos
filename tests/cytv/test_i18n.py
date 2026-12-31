@@ -11,6 +11,15 @@ class LanguageTests(unittest.TestCase):
         self.addCleanup(i18n.set_language, 'en')
         return i18n
 
+    def test_1080p_blocker_reasons_translate_in_all_installer_languages(self):
+        from cytv import storage
+        lang = self.language()
+        for code in set(lang.LANGUAGES) - {'en', 'auto'}:
+            lang.set_language(code)
+            for message in storage.MEDIA_DETAILS.values():
+                with self.subTest(language=code, message=message):
+                    self.assertNotEqual(lang.translate(message), message)
+
     def test_czech_selection_locale_detection_and_persistence(self):
         lang = self.language()
         self.assertEqual(lang.LANGUAGES.get('cs'), 'Čeština')
@@ -45,7 +54,7 @@ class LanguageTests(unittest.TestCase):
 
     def test_home_observation_prompt_and_desktop_title_translate_in_all_locales(self):
         from cytv.desktop import Prompt
-        from cytv.outcomes import HOME_RESULT_PROMPT
+        from cytv.outcomes import GITHUB_STAR, HOME_RESULT_PROMPT
         lang = self.language()
         prompt = HOME_RESULT_PROMPT
         title = Prompt(prompt).title
@@ -56,6 +65,9 @@ class LanguageTests(unittest.TestCase):
                 self.assertNotEqual(lang.translate(prompt).strip(), prompt.strip())
                 self.assertNotEqual(lang.translate(title), title)
                 self.assertNotEqual(lang.translate(waiting), waiting)
+                self.assertNotEqual(lang.translate('Installation complete'), 'Installation complete')
+                self.assertNotEqual(lang.translate(GITHUB_STAR), GITHUB_STAR)
+                self.assertIn('GitHub', lang.translate(GITHUB_STAR))
 
     def test_desktop_typed_credentials_survive_all_localized_labels(self):
         from cytv.desktop import Channel
@@ -74,12 +86,16 @@ class LanguageTests(unittest.TestCase):
 
     def test_fixed_failure_guidance_translates_in_every_installer_locale(self):
         from cytv.failure_help import (
-            EXPERIMENTAL_HOME_DETAILS, GUIDES, HOME_NOT_SUBMITTED, LOCAL_STORAGE_SPACE, ROOT_STORAGE_ACCESS,
+            EXPERIMENTAL_HOME_DETAILS, GUIDES, HOME_NOT_SUBMITTED, LOCAL_STORAGE_SPACE, ROOT_STORAGE_ACCESS, for_error,
         )
+        from cytv.root_capabilities import ExistingHomeFilterError
         from cytv.checks import LABELS
         lang=self.language()
         messages={text for guide in GUIDES.values() for text in guide[:3]}
         messages.update(EXPERIMENTAL_HOME_DETAILS.values())
+        hint = for_error(ExistingHomeFilterError(), 'inspect-installation', {'edition': 'root'})
+        messages.update(hint['detail'].splitlines())
+        messages.add(hint['next_step'])
         messages.add(HOME_NOT_SUBMITTED)
         messages.update((ROOT_STORAGE_ACCESS, LOCAL_STORAGE_SPACE))
         messages.update(LABELS[key] for key in ('home-settings','home-profiles'))

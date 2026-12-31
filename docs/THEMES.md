@@ -26,7 +26,13 @@ The accepted choice is restored on the next launch. Only **Try theme** inside **
 
 ## Browse themes on TV
 
-Open **Settings → Themes → Theme showcase**. Choose a miniature preview to see the theme's details. Only themes not installed on this TV appear here. The 1.7.0 built-ins Classic, Liquid Glass and Ribbon, and installed personal themes are hidden by identity, including when the catalogue has a newer version. Available external themes offer **Download theme**, then **Try theme**. After removal, an active catalog entry returns to Showcase. Choose **Remove** on a downloaded theme and confirm. Removing the active theme restores Classic before deleting its files. Built-in themes cannot be removed. Under **Add theme**, use **Add by ID** or **Receive from computer** to update a hidden installed theme. Confirm **Keep theme** within 20 seconds. Downloading alone never changes Home.
+Open **Settings → Themes → Theme showcase**. Choose a preview to see details. The showcase lists new themes and updates. An arrow between two versions indicates an update from the newest installed version. Built-in themes, the same version and older versions stay hidden.
+
+Choose **Download theme**, then **Try theme**. Confirm **Keep theme** within 20 seconds or choose **Revert** to return to the previous theme. Downloading alone leaves Home unchanged. You can also use **Add theme → Add by ID** or **Receive from computer**.
+
+The showcase lists one Minimal, **Original · @invrnt**. If you previously downloaded **Fork · @razdva122**, it remains in your installed themes. Installing the original keeps the fork and earlier versions available.
+
+To free space, select the version you want to keep first. Check the source and version on the unwanted card, choose **Remove** and confirm. Removing the active theme restores Classic. Built-in themes cannot be removed. An available theme reappears in the showcase if you remove its current version and have no newer version installed.
 
 Opening Theme showcase or choosing Refresh checks the main project repository for reviewed catalogue updates without updating Home or reloading the page. After a normal merge, new entries become available; an unmerged candidate may still show the bundled fallback. Offline or failed requests use bundled previews and entries. Online catalogue data and previews come from one exact project commit resolved through GitHub; downloading an external theme needs Internet access. A downloaded exact version is reused instead of fetched again. Theme files come from the recorded, commit-pinned source repository. Refreshing never installs a theme or changes the current selection. The scoped device check is recorded in [theme push acceptance](history/2026-10-29-theme-push-acceptance.md); complete release-package acceptance remains separate.
 
@@ -67,7 +73,7 @@ If the service is unavailable, use the original full GitHub descriptor URL.
 
 ## Add another repository by URL
 
-1. Browse themes in the [main browser preview](https://razdva122.github.io/clean-your-tv-lg-webos/) using the cards above Home. To install on the TV, use the on-TV Theme showcase, or copy the exact commit-pinned descriptor URL from the reviewed theme repository and enter it with the TV keyboard. Computer transfer above is the easier path for unpublished local work.
+1. Browse themes in the [main browser preview](https://cytv.click/demo/) using the cards above Home. To install on the TV, use the on-TV Theme showcase, or copy the exact commit-pinned descriptor URL from the reviewed theme repository and enter it with the TV keyboard. Computer transfer above is the easier path for unpublished local work.
 2. On TV, open **Settings → Themes → Add theme → Add by ID**. Focus **Theme ID** and use OK/native keyboard to type or paste. Move to **Load** and select it.
 3. Choose the returned theme. For a repository containing several themes, choose the specific entry; the installer does not select one silently. The download progress is shown. Cancel or Back stops the request.
 4. After validation/saving, choose the new **Downloaded** version in Themes. Review its author/license and select it to apply and save immediately, without a timer.
@@ -139,9 +145,9 @@ card to edit it directly over the application. Move it with Left or Right,
 then press OK to save the order for the next time you open Home. Back cancels the move.
 
 No-root draws the strip and the full theme in the same window. Classic,
-Liquid Glass and unconfirmed theme previews open full-screen. Standard Root
-uses a companion window for the strip. Legacy Root backends use full-screen
-Home.
+Liquid Glass and unconfirmed theme previews open full-screen. Root with System Profile
+uses a companion window for the strip. Root with compositor routing opens
+Home full-screen.
 
 A single black block groups the three shortcuts. Native solid app colors fill
 the skewed cards, with a focused lift and bottom-local shade against the Home

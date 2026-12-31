@@ -19,6 +19,8 @@ class Remote:
     def __init__(self):self.calls=[];self.uploads={}
     def run(self,command, timeout=30):
         self.calls.append(command)
+        if command == "LC_ALL=C stat -c '%u %f' /tmp":
+            return '0 43ff'
         if command.startswith('LC_ALL=C df -Pk '):
             return 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/test 10000000 0 10000000 0% /shared'
     def upload(self,path,data,mode=0o600):self.calls.append(('upload',path,mode));self.uploads[path]=data
@@ -103,6 +105,24 @@ class RootGateTests(unittest.TestCase):
         self.assertEqual(self.remote.calls, [])
         self.assertIsNone(self.store.pending(self.profile))
 
+    def test_beta_storage_shortfall_reaches_report_before_upload(self):
+        from cytv import diagnostics, storage
+        self.profile['root_variant'] = 'node012-beta'
+        path = self.folder / 'release.json'
+        path.write_text(json.dumps(dict(json.loads(path.read_bytes()), runtime_variant='node012-beta')))
+        self.refresh()
+        self.remote.run = Mock(return_value='PRIVATE-device 100 100 0 100% /PRIVATE-mount')
+        with self.assertRaises(storage.TVStorageShortfall) as caught:
+            root_gate.install(self.installer, self.inventory)
+        self.assertFalse(self.remote.uploads)
+        report = json.loads(diagnostics.create_report(self.store, 'install', self.profile,
+                            'install-packages', caught.exception).read_text())
+        row, = report['storage_shortfalls']
+        self.assertEqual(row['location'], '/tmp')
+        self.assertEqual(row['required_bytes'], row['shortfall_bytes'])
+        self.assertEqual(row['available_bytes'], 0)
+        self.assertNotIn('PRIVATE', json.dumps(report))
+
     def test_runtime_variant_cannot_cross_normal_and_beta_payloads(self):
         path = self.folder/'release.json'
         original = json.loads(path.read_bytes())
@@ -129,9 +149,7 @@ class RootGateTests(unittest.TestCase):
         self.assertEqual(self.installer.product_action.call_args.args[0],'native-install')
         self.assertNotIn('install',self.actions)
 
-    def test_native_reinstall_tracks_upload_and_submission_without_changing_recovery(self):
-        from cytv.root_passive import is_native_pending
-
+    def resume_native_reinstall(self):
         digest = 'b' * 64
         (self.store.device_dir(self.profile) / 'known_hosts').write_bytes(b'original pin')
         self.store.request_clean_removal(self.profile, root_reinstall_payload=digest)
@@ -141,6 +159,12 @@ class RootGateTests(unittest.TestCase):
         saved = self.store.root_reinstall(self.profile)
         self.installer.root_reinstall_payload = digest
         self.installer._native_clean_install = True
+        return saved
+
+    def test_native_reinstall_tracks_upload_and_submission_without_changing_recovery(self):
+        from cytv.root_passive import is_native_pending
+
+        saved = self.resume_native_reinstall()
 
         def check_lineage(pending):
             step = self.store.root_reinstall(self.profile)
@@ -200,14 +224,115 @@ class RootGateTests(unittest.TestCase):
         if self.failure=='activation':raise RuntimeError('activation interrupted')
         self.store.finish(self.profile)
         return True
+    def test_c3_recovery_loads_verified_support_for_saved_connection_without_ipk(self):
+        i = self.installer
+        i.manifest = {}
+        self.store.begin(self.profile, 'install', stage='setup', product_operation='a'*32,
+                         release_sha='c'*64, bundle_sha='d'*64)
+        pending = self.store.pending(self.profile)
+        reply = json.dumps(dict(returnValue=True, operation='a'*32, token='b'*32, home_changed=False))
+        with patch.object(package, 'verify_payload', return_value=self.manifest) as verify, \
+                patch('cytv.root_install_recovery.run', return_value=reply) as support:
+            self.assertEqual(root_gate.check_c3_setup(i, pending), 'b'*32)
+            verify.assert_called_once_with(i.payload)
+            self.assertEqual(support.call_args.args[3], ['check_c3_setup', 'c'*64, 'd'*64, '--product-operation', 'a'*32])
+        self.assertTrue(self.remote.uploads)
+        self.assertFalse(any(name.endswith('.ipk') for name in self.remote.uploads))
+
+    def c3_status(self, verified, token):
+        device = self.action('status')['result']
+        device['intent'] = dict(enabled=False, token=token, phase='disabled' if verified else 'recovering')
+        device['effective'].update(routing='compositor-keyfilter-v1', token=token, state='stopped',
+                                   stopped=True, reason='explicit_off', stock_verified=verified,
+                                   filter_installed=False, routing_active=False)
+        return dict(returnValue=True, result=device)
+
+    def test_c3_transient_boot_restore_requires_same_attempt_and_new_proof(self):
+        self.installer.tv_info.update(modelName='OLED55C37LA', firmwareVersion='23.20.54',
+                                      sdkVersion='9.2.1', home_backend_schema=3)
+        self.installer.root_action = Mock(side_effect=[
+            dict(returnValue=True, installed=package.ROOT_APP, home_changed=False),
+            self.c3_status(False, '1'*32), self.c3_status(True, '1'*32)])
+        self.assertTrue(root_gate.install(self.installer, self.inventory)['home_changed'])
+        self.assertEqual([call.args[0] for call in self.installer.root_action.call_args_list],
+                         ['install', 'status', 'status'])
+
+    def prepare_c3_reinstall(self, final_token):
+        from cytv import root_capabilities
+        from cytv.checks import CheckList
+
+        # Continuing a saved removal skips the optional desktop metadata read.
+        self.resume_native_reinstall()
+        info = self.installer.tv_info
+        script = '/usr/lib/qml/KeyFilters/systemUi.js'
+        entries = [dict(file=f'/usr/lib/qml/KeyFilters/key{i}.js', handler='key') for i in range(17)]
+        entries.append(dict(file=script, handler='handleSystemKeys'))
+        missing = dict(returnValue=True, settings={'defaultApps': {}})
+        remote = Mock()
+        remote.luna.side_effect = [
+            dict(returnValue=False, errorCode=-1, errorText='Service does not exist: com.webos.service.systemprofile.'),
+            dict(returnValue=True, modelName='OLED55C37LA', firmwareVersion='23.20.54', sdkVersion='9.2.1'),
+            dict(returnValue=True, configs={'com.webos.surfacemanager.keyFilters': entries}),
+            missing, missing,
+        ]
+        remote.run.side_effect = [
+            json.dumps({'keyFilters': entries}),
+            root_capabilities.C3_SYSTEM_UI_SHA256 + '  ' + script,
+        ]
+        with patch.object(root_capabilities, 'probe_native_home', return_value=None):
+            root_capabilities.verify(remote, CheckList(), info, allow_compositor=True)
+        self.assertEqual(info['root_c3_home']['destination'], 'factory-handler')
+
+        self.installer.upload_product = Mock(return_value='/tmp/cytv-product-' + 'a'*32)
+        result = dict(returnValue=True, installed=package.ROOT_APP, home_changed=False)
+        self.installer.product_action = Mock(return_value=dict(state='complete', result=result))
+        self.installer.root_action = Mock(side_effect=[
+            self.c3_status(False, '1'*32), self.c3_status(True, final_token)])
+
+    def test_c3_reinstall_uses_preflight_identity_for_delayed_stock_readback(self):
+        self.prepare_c3_reinstall(final_token='1'*32)
+        with patch('cytv.root_gate.time.sleep'):
+            self.assertTrue(root_gate.install(self.installer, self.inventory)['home_changed'])
+        self.installer.product_action.assert_called_once()
+        self.assertEqual([call.args[0] for call in self.installer.root_action.call_args_list], ['status', 'status'])
+
+    def test_c3_reinstall_retains_recovery_if_stock_proof_belongs_to_another_attempt(self):
+        self.prepare_c3_reinstall(final_token='2'*32)
+        self.installer.activate_root = Mock()
+        with patch('cytv.root_gate.time.sleep'), self.assertRaisesRegex(UserError, 'C1 recovery'):
+            root_gate.install(self.installer, self.inventory)
+        self.installer.product_action.assert_called_once()
+        self.installer.activate_root.assert_not_called()
+        self.installer.outcome.packages_verified.assert_not_called()
+        self.assertEqual(self.store.pending(self.profile)['stage'], 'setup')
+        self.assertEqual(self.store.root_reinstall(self.profile).stage, 'installing')
+
     def test_intended_flow_personalizes_and_uses_only_native_component(self):
         result=root_gate.install(self.installer,self.inventory,False,None)
-        self.assertEqual([a for a,_ in self.actions],['install','status']);self.assertTrue(result['home_changed']);self.assertFalse(result['updates_ready']);self.assertTrue(result['beta']);self.assertEqual(result['backend'],BACKEND)
+        self.assertEqual([a for a,_ in self.actions],['install','status']);self.assertTrue(result['home_changed']);self.assertFalse(result['updates_ready']);self.assertNotIn('beta',result);self.assertEqual(result['backend'],BACKEND)
         self.assertIsNone(self.store.pending(self.profile));self.installer.outcome.packages_verified.assert_called_once()
         self.assertIn(NOTICE,self.progress)
+        self.assertEqual(self.remote.calls.count('LC_ALL=C df -Pk /tmp'), 1)
         self.assertTrue(self.remote.uploads)
         self.assertTrue(all(path.startswith('/tmp/cytv-c1-root-') for path in self.remote.uploads))
         marker=json.loads((self.store.device_dir(self.profile)/'installation.json').read_text());self.assertEqual(marker['home_backend'],BACKEND)
+    def test_home_chooser_mode_records_mode_instead_of_activation(self):
+        self.installer.home_manager='home-chooser'
+        self.installer.activate_root=Mock(side_effect=AssertionError('Change Home must stay off'))
+        def record():
+            pending=self.store.pending(self.profile)
+            self.assertEqual((pending['action'],pending['home_manager'],pending['home_backend']),('install','home-chooser',BACKEND))
+            self.store.finish(self.profile)
+            return {'installed':package.ROOT_APP,'home_changed':False,'launch_requested':False,'external_home':'home-chooser'}
+        self.installer.record_home_manager=record
+        result=root_gate.install(self.installer,self.inventory,False,None)
+        self.assertEqual([a for a,_ in self.actions],['install','status'])
+        self.assertEqual((result['external_home'],result['home_changed'],result['launch_requested'],result['backend']),
+                         ('home-chooser',False,False,BACKEND))
+        self.assertFalse(result['updates_ready'])
+        self.assertNotIn('beta', result)
+        self.installer.activate_root.assert_not_called()
+        self.assertIsNone(self.store.pending(self.profile))
     def ramfs_remote(self):
         original = self.remote.run
         def run(command, timeout=30):
@@ -273,11 +398,26 @@ class RootGateTests(unittest.TestCase):
         with self.assertRaises(UserError):root_gate.install(self.installer,self.inventory,False,None)
         self.assertEqual(self.remote.calls,[]);self.assertEqual(self.actions,[]);self.assertIsNone(self.store.pending(self.profile))
 
+    budget_commands = ['LC_ALL=C df -Pk ' + path for path in ('/tmp', '/var/lib', '/media/developer/apps')]
+
+    def test_native_replacement_checks_capacity_before_cleanup(self):
+        for reply, reason in [('', 'tv-storage-unavailable'), ('fs 10000 10000 0 100% /shared', 'tv-storage-full')]:
+            with self.subTest(reason=reason):
+                self.remote.run = Mock(return_value=reply)
+                self.installer.prepare_root_reinstall = Mock()
+                with self.assertRaises(UserError) as caught:
+                    root_gate.install(self.installer, self.inventory, reinstall='installed')
+                self.assertEqual(caught.exception.reason_code, reason)
+                self.installer.prepare_root_reinstall.assert_not_called()
+                self.assertFalse(self.remote.uploads)
+                self.assertIsNone(self.store.pending(self.profile))
+
     def test_confirmed_reinstall_verifies_removal_before_new_native_install(self):
         order = []
         def cleanup():
-            self.assertEqual(self.remote.calls, [])
+            self.assertEqual(self.remote.calls, self.budget_commands)
             self.installer._native_clean_install = True
+            self.assertNotIn('_cytv_root_ramfs', vars(self.remote))
             order.append('cleanup')
         self.installer.prepare_root_reinstall = Mock(side_effect=cleanup)
         self.installer.preflight = Mock(side_effect=lambda **_: order.append('preflight'))
@@ -287,6 +427,7 @@ class RootGateTests(unittest.TestCase):
                 'returnValue':True,'installed':package.ROOT_APP,'home_changed':False}}))
         result = root_gate.install(self.installer, self.inventory, reinstall='installed')
         self.assertTrue(result['home_changed'])
+        self.assertEqual(self.remote.calls, self.budget_commands * 2)
         self.assertEqual(order, ['cleanup', 'preflight', 'install'])
         self.installer.preflight.assert_called_once_with(install=True, home_interfaces=True, after_verified_removal=True)
 
@@ -302,7 +443,7 @@ class RootGateTests(unittest.TestCase):
         self.installer.preflight = Mock()
         with self.assertRaisesRegex(UserError, 'Removal is not finished'):
             root_gate.install(self.installer, self.inventory, reinstall='installed')
-        self.assertEqual(self.remote.calls, [])
+        self.assertEqual(self.remote.calls, self.budget_commands)
         self.assertIsNone(self.store.pending(self.profile))
         self.installer.preflight.assert_not_called()
 
@@ -312,7 +453,7 @@ class RootGateTests(unittest.TestCase):
         with self.assertRaises(UserError) as caught:
             root_gate.install(self.installer, self.inventory, reinstall='installed')
         self.assertEqual(caught.exception.reason_code, 'clean-handoff-refused')
-        self.assertEqual(self.remote.calls, [])
+        self.assertEqual(self.remote.calls, self.budget_commands)
         self.assertIsNone(self.store.pending(self.profile))
     def test_corrupt_payload_refuses_before_upload_or_pending(self):
         (self.folder/'runtime/c1-keyfilter-guard').write_bytes(b'changed')

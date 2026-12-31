@@ -15,8 +15,8 @@ from cytv import package
 SERVICE='com.cleanyourtv.system.updater.service'
 APP='com.cleanyourtv.system.updater'
 VERSION='1.2.13'
-ENGINE_VERSION='1.2.25'
-SINGLE_TILE_ENGINE_VERSION='2.0.2'
+ENGINE_VERSION='1.2.31'
+SINGLE_TILE_ENGINE_VERSION='2.0.3'
 APPS={'home':'com.gathin.tvhome','helper':'com.local.nativehome','updater':'com.cleanyourtv.updater','root':'com.cleanyourtv.root.preview','root-updater':'com.cleanyourtv.root.updater'}
 
 def digest(raw):return hashlib.sha256(raw).hexdigest()
@@ -55,6 +55,10 @@ def build(output, legacy_node_prototype=False, legacy_node_beta=False, *, single
         code['root-provision.py'] = source(ROOT/'root-edition/provision.py')
     code['infrastructure-paths.json']=(json.dumps(sorted(infra))+'\n').encode()
     code['service.js']=source(ROOT/'system-updater/service.js')
+    if single_tile:
+        code['local-data.js']=source(ROOT/'system-updater/local-data.js')
+        code['local-catalog.js']=source(ROOT/'root-edition/service/app-inventory.js')
+        code['service.js'] += b"\nrequire('./local-data')(service);\n"
     code['run-system-updater.py']=b'import sys\nsys.dont_write_bytecode = True\nfrom system_updater.bootstrap import entry\nentry()\n'
     code['engine-entry.py']=b'import sys\nsys.dont_write_bytecode = True\nfrom system_updater.cli import entry\nentry()\n'
     code['service-entry.py']=b'import sys\nsys.dont_write_bytecode = True\nfrom system_updater.bootstrap import service_entry\nservice_entry()\n'
@@ -70,13 +74,18 @@ def build(output, legacy_node_prototype=False, legacy_node_beta=False, *, single
            'usr/palm/packages/'+APP+'/packageinfo.json':json.dumps({'id':APP,'version':VERSION,'app':APP,'services':[SERVICE]}).encode()}
     sys.path.insert(0,str(ROOT/'root-edition'))
     from startup_hook import packaged_content
-    permissions=runpy.run_path(str(ROOT/'system-updater/setup.py'))['permission_plan'](single_tile=single_tile)
+    permissions=runpy.run_path(str(ROOT/'system-updater/setup.py'))['permission_plan'](single_tile=single_tile, local_data=single_tile)
     code['permissions.json']=(json.dumps(permissions,sort_keys=True)+'\n').encode()
     files[ap+'startup.sh']=packaged_content(APP)
     code['system-updater.ipk']=package.ipk(APP,VERSION,files,executable={ap+'startup.sh'})
     code['setup-system-updater.py']=source(ROOT/'system-updater/setup.py')
     if legacy_node_beta:
         from scripts.root_node_build import compile_root_beta
+        key = 'system_updater/policy.js'
+        marker = b'var ROOT_NODE012 = false;'
+        if code[key].count(marker) != 1:
+            raise ValueError('Missing fixed Root update policy')
+        code[key] = code[key].replace(marker, b'var ROOT_NODE012 = true;')
         code = compile_root_beta(code)
     elif legacy_node_prototype:
         from scripts.root_node_build import compile_root_node
@@ -90,7 +99,11 @@ def build(output, legacy_node_prototype=False, legacy_node_beta=False, *, single
 def component(name,raw,local=True,release=None,graphics="1920x1080",*,single_tile=False):
     result={'name':name,'kind':'ipk','application':APPS[name],'sha256':digest(raw),'size':len(raw)}
     info=json.loads(package.data_files(raw)['usr/palm/applications/'+APPS[name]+'/appinfo.json'])
-    if name in ('home','root','helper'):
+    if name in ('home', 'helper') and APPS['home'] == 'click.cytv.home':
+        runpy.run_path(str(ROOT/'system-updater/setup.py'))['require_generation'](info, 2 if single_tile else 1)
+        if name == 'home' and info.get('systemUpdateProtocol') != 1:
+            raise ValueError('Missing Home restore protocol')
+    elif name in ('home','root','helper'):
         schema = info.get('cytvProductGeneration', 1)
         if type(schema) is not int or schema != (2 if single_tile else 1):
             raise ValueError('Package product generation differs from release channel')
@@ -144,6 +157,17 @@ def release_set(payload,edition,release,local=True,notes='Computer-provisioned b
     if edition=='root':
         root=json.loads(source(payload/root_folder/'bundle.json'))
         raws['root']=source(payload/root_folder/root['package'])
+        if not local:
+            # The public feed has no runtime or Home backend selector. Local
+            # recovery baselines must remain available for other combinations.
+            metadata = source(payload/root_folder/'release.json')
+            descriptor = json.loads(metadata)
+            if (digest(metadata) != root['files'].get('release.json')
+                    or digest(raws['root']) != root['files'].get(root['package'])
+                    or descriptor.get('runtime_variant') is not None
+                    or descriptor.get('home_backend') is not None
+                    or descriptor.get('automatic_updates') is False):
+                raise ValueError('Root bundle is ineligible for the standard update feed')
         if not single_tile:raws['root-updater']=source(payload/'root-updater/root-updater.ipk')
     components=[component(n,b,local,release,graphics,single_tile=single_tile) for n,b in raws.items()]
     if edition=='root':
@@ -162,6 +186,31 @@ def release_set(payload,edition,release,local=True,notes='Computer-provisioned b
     elif edition == 'no-root' and protocol == 2:
         manifest['minimumSupervisorVersion'] = '1.2.11'
     return manifest,raws
+
+def offline_root_candidate(payload, release, version, graphics='1920x1080'):
+    """Build input for offline signature and recovery tests. Never publish this set."""
+    from cytv.root_policy import LEGACY_VARIANT, verify_root_build
+    payload = Path(payload)
+    updaters = verify_root_build(lambda name: source(payload/name), package.verify_payload(payload),
+                                 version, variant=LEGACY_VARIANT)
+    if updaters['system-updater'] != VERSION:
+        raise ValueError('Root compatibility supervisor version mismatch')
+    candidate, raws = release_set(payload, 'root', release, local=True, graphics=graphics,
+                                  notes='Offline Root compatibility verification only.')
+    protocol = package.companion_protocol(package.data_files(raws['root']), APPS['root'])
+    if protocol != 3:
+        raise ValueError('Incompatible Root companion protocol')
+    candidate.update(runtime='0.12.2', homeBackend='system-profile', resolution=graphics,
+                     supervisor=protocol, minimumSupervisorVersion=VERSION)
+    for item in candidate['components']:
+        for field in ('local', 'files', 'absent'):
+            item.pop(field, None)
+        suffix = '_720p' if graphics == '1280x720' and item['name'] != 'root-updater' else ''
+        extension = '_all.ipk' if item['kind'] == 'ipk' else '.tar.gz'
+        filename = item.get('application', item['name']) + '_' + item['version'] + '_node012' + suffix + extension
+        item['url'] = 'https://github.com/Razdva122/clean-your-tv-lg-webos/releases/download/' + release + '/' + filename
+    return candidate, raws
+
 
 def prepare_baseline(payload,edition,output,release=None,graphics="1920x1080",*,single_tile=False):
     release=release or 'v'+json.loads((ROOT/'release-versions.json').read_text())['release']
@@ -192,6 +241,8 @@ def engine_archive_files(manifest, read):
     marker = files.get('system_updater/product-generation.json')
     if type(generation) is not int or generation not in (1, 2) or marker != (b'2\n' if generation == 2 else None):
         raise ValueError('Engine product generation marker mismatch')
+    if b'LEGACY_NODE_BETA = True' in files.get('system_updater/cli.py', b'').splitlines():
+        raise ValueError('Compatibility engine is excluded from the standard update feed')
     if 'engine-entry.py' not in files:
         raise ValueError('Engine entry point missing')
     inventory = {name: digest(raw) for name, raw in files.items()}
@@ -206,6 +257,8 @@ def engine_catalog(raw, manifests, release, *, single_tile=False):
         raise ValueError('Complete matching engine release inventory required')
     generation = 2 if single_tile else 1
     if any(m.get('schema') != generation for m in manifests.values()):raise ValueError('Mixed product generations')
+    if any('runtime' in m for m in manifests.values()):
+        raise ValueError('Compatibility release is excluded from the standard update feed')
     engine_version = SINGLE_TILE_ENGINE_VERSION if single_tile else ENGINE_VERSION
     return {'schema': generation, 'engine': {
         'version': engine_version, 'bootstrap': generation, 'minimumPython': '3.9.0',

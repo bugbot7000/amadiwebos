@@ -28,13 +28,13 @@ NO_ROOT_PACKAGES = {*NO_ROOT_HOMES, 'helper.ipk', package.SCREENSAVER_IPK}
 NO_ROOT_FILES = {*NO_ROOT_PACKAGES, 'fallback.png'}
 NO_ROOT_MODULES = (
     '__init__', 'checks', 'contract_events', 'debloat', 'debloat_policy', 'diagnostic_context',
-    'diagnostics', 'doctor_mrcu', 'errors', 'failure_help', 'firmware_access', 'graphics',
-    'helper_startup', 'helper_stop', 'i18n', 'legacy_permissions_remove', 'no_root_cancellation',
+    'diagnostics', 'doctor_mrcu', 'doctor_webos6', 'errors', 'failure_help', 'firmware_access', 'graphics',
+    'helper_startup', 'helper_stop', 'i18n', 'home_chooser', 'legacy_permissions_remove', 'lightweight', 'no_root_cancellation',
     'no_root_cleanup', 'no_root_observer', 'operations', 'outcomes', 'package', 'prompts',
     'python_runtime', 'recovery', 'recovery_state', 'recovery_ui', 'rollback_recovery_sources',
     'root_action_failure', 'root_activation', 'root_activation_diagnostics', 'root_activation_recovery',
     'root_archive', 'root_capabilities', 'root_catalog', 'root_clean_tail', 'root_gate',
-    'root_install_recovery', 'root_no_root_handoff', 'root_passive', 'root_restore_footprint',
+    'root_install_recovery', 'root_no_root_handoff', 'root_passive', 'root_policy', 'root_restore_footprint',
     'root_rollback_recovery', 'root_runtime', 'root_runtime_contract', 'root_staging',
     'single_tile_maintenance', 'single_tile_setup', 'ssh_identity_review', 'startup_remove',
     'state', 'storage', 'system_bootstrap', 'system_rollback_recovery', 'system_updater_remove',
@@ -204,9 +204,28 @@ def stage_websockets(destination):
         target.write_bytes(raw)
 
 
-def build_payload(root_bundle, root_updater_bundle, supervisor_bundle, runtime_archive, output, desktop_payload=None):
+def stage_root_baseline(supervisor, output, pin):
+    """Preserve the accepted rollback set when only the distribution tag changes."""
+    release = None
+    if pin is not None:
+        release = pin['release']
+        if not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+', release):
+            raise ValueError('Invalid Root baseline release')
+    target = output / 'baseline'
+    supervisor.prepare_baseline(output, 'root', target, release=release, single_tile=True)
+    if pin is not None and hashlib.sha256(read_file(target / 'baseline.json')).hexdigest() != pin['sha256']:
+        raise ValueError('Root rollback baseline differs from the accepted package')
+
+
+def build_payload(root_bundle, root_updater_bundle, supervisor_bundle, runtime_archive, output, desktop_payload=None, *, qa_local_c3=False, root_baseline=None, root_only=False):
     output=Path(output).absolute()
     if '..' in output.parts or any(p.is_symlink() for p in (output,*output.parents)): raise ValueError('Unsafe output')
+    if root_only:
+        from cytv import package_identity as ids
+        if (desktop_payload is not None or qa_local_c3 or APP_ID != ids.ROOT_INSTALLER
+                or IDENTITIES != {'root': ids.ROOT_HOME, 'root-updater': ids.ROOT_UPDATER,
+                                  'supervisor': ids.SYSTEM_UPDATER}):
+            raise ValueError('Root-only Setup requires fresh component identities')
     inputs=dict(zip(IDENTITIES,(root_bundle,root_updater_bundle,supervisor_bundle)))
     components={}; versions={}; package_names={}
     for key,root in inputs.items():
@@ -249,7 +268,7 @@ def build_payload(root_bundle, root_updater_bundle, supervisor_bundle, runtime_a
                 target.write_bytes(read_file(Path(root)/name))
         spec=importlib.util.spec_from_file_location('homebrew_supervisor_builder',Path(__file__).resolve().parents[1]/'system-updater/build.py')
         supervisor=importlib.util.module_from_spec(spec);spec.loader.exec_module(supervisor)
-        supervisor.prepare_baseline(output,'root',output/'baseline',single_tile=True)
+        stage_root_baseline(supervisor, output, root_baseline)
         binding=python_runtime.normalize_to_file(raw,output/'runtime.tar.gz')
         runtime_files=validate_runtime(output/'runtime.tar.gz',binding)
         (output/'runtime-binding.json').write_text(json.dumps(binding,sort_keys=True,separators=(',',':')))
@@ -261,16 +280,27 @@ def build_payload(root_bundle, root_updater_bundle, supervisor_bundle, runtime_a
         (output/'runtime.js').write_bytes(read_file(Path(__file__).with_name('runtime.js')))
         with tempfile.TemporaryDirectory(prefix='cytv-homebrew-gate-', dir=output.parent) as work:
             build_lifecycle_gate(output/'installer-support/lifecycle-gate', work)
-            stage_no_root_payload(project, output/'no-root', Path(work), desktop_payload)
+            if not root_only:
+                stage_no_root_payload(project, output/'no-root', Path(work), desktop_payload)
         edition = output/'edition'
         (edition/'cytv').mkdir(parents=True)
-        for name in ('edition.py', 'debloat.py', 'no_root.py', 'pairing.py'):
-            (edition/name).write_bytes(read_file(Path(__file__).with_name(name)))
-        for module in NO_ROOT_MODULES:
+        entries = ('edition.py', 'debloat.py')
+        if not root_only:
+            entries += ('no_root.py', 'pairing.py')
+        for name in entries:
+            raw = read_file(Path(__file__).with_name(name))
+            if qa_local_c3 and name == 'edition.py':
+                if raw.count(b'QA_LOCAL_C3 = False') != 1:
+                    raise ValueError('Expected a single C3 QA switch')
+                raw = raw.replace(b'QA_LOCAL_C3 = False', b'QA_LOCAL_C3 = True')
+            (edition/name).write_bytes(raw)
+        modules = ('__init__', 'checks', 'debloat_policy', 'errors', 'root_capabilities') if root_only else NO_ROOT_MODULES
+        for module in modules:
             name = module + '.py'
             (edition/'cytv'/name).write_bytes(read_file(project/'cytv'/name))
-        stage_sources(edition/'cytv/tv')
-        stage_websockets(edition)
+        if not root_only:
+            stage_sources(edition/'cytv/tv')
+            stage_websockets(edition)
         bootstrap={'shell':python_runtime._SHELL,'smoke':python_runtime.SMOKE,'inspect_probe':python_runtime._PROBE_BODY.split('with tempfile.TemporaryDirectory')[0]+"\nprint('CYTV_SYSTEM_PYTHON')\n",'system_probe':python_runtime.SYSTEM_PROBE,'promote':python_runtime._PROMOTE}
         (output/'runtime-bootstrap.json').write_text(json.dumps(bootstrap,sort_keys=True,separators=(',',':')))
         manifest={'schema':1,'files':inventory(output),'components':components,'versions':versions,'packages':package_names,
@@ -287,10 +317,16 @@ APP_PREFIX='usr/palm/applications/'+APP_ID+'/'
 PACKAGE_INFO='usr/palm/packages/'+APP_ID+'/packageinfo.json'
 
 
-def installer_ipk(version, files):
+def installer_ipk(version, files, *, app_id=APP_ID):
     """Build Homebrew control metadata from the same file bytes as the manifest."""
+    from homebrew.pair_identity import CLEAN_SETUP
+    from homebrew.transition.root import INSTALLER
+    if app_id in (INSTALLER, CLEAN_SETUP):
+        from homebrew.ares import setup_ipk
+        return setup_ipk(app_id, version, files)
+    # Keep desktop tiles and historical installer archives unchanged.
     installed_size = sum(len(contents) for contents in files.values())
-    control = (f'Package: {APP_ID}\nVersion: {version}\nArchitecture: all\n'
+    control = (f'Package: {app_id}\nVersion: {version}\nArchitecture: all\n'
                f'Installed-Size: {installed_size}\n'
                'Maintainer: Clean Your TV\nDescription: Clean Your TV\n')
     return package.ar({
@@ -350,7 +386,8 @@ def installer_metadata(raw):
     """Read final installer metadata without relaxing component package parsers."""
     files=installer_files(raw)
     info=json.loads(files.get(APP_PREFIX+'appinfo.json',b'{}'))
-    if (info.get('id'),info.get('title'),info.get('type'),info.get('main'))!=(APP_ID,'Clean Your TV','web','index.html'):raise ValueError('Invalid installer identity')
+    title = 'CYTV Root Setup' if APP_PREFIX+'setup.html' in files else 'Clean Your TV'
+    if (info.get('id'),info.get('title'),info.get('type'),info.get('main'))!=(APP_ID,title,'web','index.html'):raise ValueError('Invalid installer identity')
     if not isinstance(info.get('version'),str) or not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)',info['version']) or len(info['version'])>32:raise ValueError('Invalid installer version')
     lines = ipk_control_lines(raw)
     fields=dict(line.split(': ',1) for line in lines if ': ' in line)
@@ -376,7 +413,16 @@ def verify_offline(payload):
     if root_name not in manifest['components']['root'] or not root_name.endswith('.ipk'):
         raise ValueError('Missing Root product package')
     root_files = package.data_files(read_file(payload/'root'/root_name))
-    require_tile_home(json.loads(root_files['usr/palm/applications/'+IDENTITIES['root']+'/appinfo.json']))
+    prefix = 'usr/palm/applications/'+IDENTITIES['root']+'/'
+    home = json.loads(root_files[prefix+'appinfo.json'])
+    require_tile_home(home)
+    required = json.loads(read_file(payload/'root/release.json')).get('home_chooser_required', False)
+    permission = 'org.webosbrew.homechooser.applications' in home.get('requiredPermissions', [])
+    if (required is not permission or required is not (prefix+'chooser-catalog.js' in root_files)
+            or required and (home.get('appCategory') != ['home']
+                             or not {'application.launcher','application.query'} <= set(home.get('requiredACG', []))
+                             or b'chooser-catalog.js' not in root_files[prefix+'index.html'])):
+        raise ValueError('Inconsistent Home Chooser package')
     supervisor_info = json.loads(read_file(payload/'supervisor/bundle.json'))
     baseline = json.loads(read_file(payload/'baseline/baseline.json'))
     if (supervisor_info.get('product_schema') != 2 or baseline.get('schema') != 2
@@ -419,6 +465,7 @@ def tile_web_files(version, edition=None, versions=None):
     if edition is None:
         # The full tile relies on the stock Homebrew caller policy. The host
         # tile only asks SAM to launch its bound Home application.
+        info['title'] = 'CYTV Root Setup'
         info.pop('requiredACG', None)
         app['candidate.js'] = ('window.InstallerCandidate='+json.dumps(versions,sort_keys=True)+';\n').encode()
         app['setup.html'] = app['setup.html'].replace(b'<script src="i18n.js">',b'<script src="candidate.js"></script><script src="i18n.js">')
@@ -428,7 +475,7 @@ def tile_web_files(version, edition=None, versions=None):
         info['cytvTileEdition'] = edition
         app['tile-config.js'] = ('window.CYTVTileEdition = '+json.dumps(edition)+';\n').encode()
     app['appinfo.json'] = (json.dumps(info,sort_keys=True)+'\n').encode()
-    app['icon.png'] = read_file(project/'launcher/brand-v2-icon.png')
+    app['icon.png'] = read_file(project/('assets/icons/setup-root.png' if edition is None else 'launcher/brand-v2-icon.png'))
     files = {APP_PREFIX+name:raw for name,raw in compile_web(app).items()}
     files[PACKAGE_INFO] = (json.dumps({'id':APP_ID,'version':version,'app':APP_ID,'services':[]},sort_keys=True)+'\n').encode()
     return files
@@ -448,14 +495,25 @@ def build_tile(output: Path, version: str, edition: str) -> Path:
     return output
 
 
-def build_installer(payload, output, version='0.0.0', desktop_payload=None):
+def build_installer(payload, output, version='0.0.0', desktop_payload=None, *, fresh_recovery=False):
     output=Path(output).absolute()
     if '..' in output.parts or any(p.is_symlink() for p in (output,*output.parents)):raise ValueError('Unsafe output')
     manifest=verify_offline(payload)
     source=Path(__file__).parent
     files=tile_web_files(version, versions=manifest['versions'])
+    if fresh_recovery:
+        files[APP_PREFIX+'candidate.js'] += b'window.CYTVFreshRecovery=true;\n'
+    if json.loads(read_file(Path(payload)/'root/release.json')).get('home_chooser_required'):
+        files[APP_PREFIX+'candidate.js'] += b'window.CYTVHomeChooserRequired=true;\n'
     files[APP_PREFIX+'bootstrap.js']=read_file(source/'bootstrap.js').replace(b'__CYTV_PAYLOAD_SHA256__',hashlib.sha256(read_file(Path(payload)/'manifest.json')).hexdigest().encode())
     for name in (*manifest['files'],'manifest.json'):files[APP_PREFIX+'payload/'+name]=read_file(Path(payload)/name)
+    if b'QA_LOCAL_C3 = True' in files[APP_PREFIX+'payload/edition/edition.py']:
+        heading = b'<h1 id="heading">CYTV Root Setup</h1>'
+        setup = files[APP_PREFIX + 'setup.html']
+        if setup.count(heading) != 1:
+            raise ValueError('Cannot mark C3 QA heading')
+        files[APP_PREFIX + 'setup.html'] = setup.replace(
+            heading, b'<h1 id="heading">CYTV Root Setup - C3 No-root QA</h1>')
     raw=installer_ipk(version,files)
     installer_metadata(raw)
     packaged = installer_files(raw)
@@ -475,14 +533,22 @@ def build_installer(payload, output, version='0.0.0', desktop_payload=None):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--qa-local-c3',action='store_true',help='Private C3 only: exercise local No-root after fresh Root compatibility checks')
     parser.add_argument('--desktop-payload', type=Path, help='Use the No-root product files from this desktop payload and verify their final bytes')
     parser.add_argument('--installer-payload',type=Path,help='Package an already built complete offline payload')
-    parser.add_argument('--version',default='0.0.0',help='Separate installer development/candidate version')
+    version_choice = parser.add_mutually_exclusive_group()
+    version_choice.add_argument('--version',default='0.0.0',help='Separate installer development/candidate version')
+    version_choice.add_argument('--candidate',action='store_true',help='Use the pinned Root Setup version for a normal installer payload')
     for name in ('root-bundle','root-updater-bundle','supervisor-bundle','runtime-archive'):parser.add_argument('--'+name,type=Path)
     parser.add_argument('--output',type=Path,required=True)
     args=vars(parser.parse_args());payload=args.pop('installer_payload');version=args.pop('version')
+    if args.pop('candidate'):
+        from homebrew.versions import ROOT_SETUP
+        if not payload or b'QA_LOCAL_C3 = True' in read_file(payload/'edition/edition.py'):
+            parser.error('--candidate requires a normal installer payload')
+        version = ROOT_SETUP
     if payload:
-        if any(args[name] is not None for name in ('root_bundle','root_updater_bundle','supervisor_bundle','runtime_archive')):parser.error('Choose payload build or installer packaging')
+        if args['qa_local_c3'] or any(args[name] is not None for name in ('root_bundle','root_updater_bundle','supervisor_bundle','runtime_archive')):parser.error('Choose payload build or installer packaging')
         print(build_installer(payload,args['output'],version,args['desktop_payload']))
     else:
         if any(value is None for name,value in args.items() if name!='desktop_payload'):parser.error('All component bundles and runtime archive are required')

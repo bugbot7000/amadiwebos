@@ -4,6 +4,11 @@ var fs = require('fs'),
   c = fs.constants || require('constants'),
   crypto = require('crypto'),
   events = require('./contract-events');
+function isLocal(value) {
+  return (
+    !!value && value.provider === 'local-v1' && Object.keys(value).length === 1
+  );
+}
 function buffer(value) {
   return typeof Buffer.from === 'function'
     ? Buffer.from(value)
@@ -763,8 +768,7 @@ function session(directory, options, action) {
       !value ||
       typeof value !== 'object' ||
       Array.isArray(value) ||
-      typeof value.key !== 'string' ||
-      !value.key
+      (!isLocal(value) && (typeof value.key !== 'string' || !value.key))
     )
       fail('valid-record', original.stat, 65536, 'key');
     replace('ssap-key.json', original, 416, 65536);
@@ -1134,7 +1138,10 @@ function prepare(directory, log, initializeControl) {
                 if (error.code !== 'EPERM' && error.code !== 'EACCES')
                   throw error;
                 var adopted = JSON.parse(key.bytes.toString('utf8'));
-                if (!adopted || typeof adopted.key !== 'string' || !adopted.key)
+                if (
+                  !isLocal(adopted) &&
+                  (!adopted || typeof adopted.key !== 'string' || !adopted.key)
+                )
                   fail(
                     'key',
                     'valid-key',
@@ -1157,7 +1164,10 @@ function prepare(directory, log, initializeControl) {
                   'validate'
                 );
               }
-              if (!parsed || typeof parsed.key !== 'string' || !parsed.key)
+              if (
+                !isLocal(parsed) &&
+                (!parsed || typeof parsed.key !== 'string' || !parsed.key)
+              )
                 fail(
                   'key',
                   'valid-key',
@@ -1195,14 +1205,20 @@ function prepare(directory, log, initializeControl) {
 // Fixed file classes only. Existing protocol payload bounds are retained; outputs
 // with no historical bound are not given a new speculative cap.
 var records = {
+  'browser-presentation': ['browser-presentation.json', 432, 'channel', 128],
+  'presentation-outcome': ['presentation-outcome.json', 432, 'channel', 256],
+  'presentation-progress': ['presentation-progress.json', 432, 'channel', 256],
+  'presentation-handoff': ['presentation-handoff.json', 432, 'channel', 256],
   control: ['control.json', 432, 'app'],
+  'startup-input': ['startup-input.state', 384, 'app', 32],
   'home-preference': ['home-control.json', 432, 'app', 65536],
   'screensaver-preference': ['screensaver-preference.json', 432, 'app', 4096],
   'startup-state': ['startup-state.json', 420, 'service', 65536],
   pid: ['controller.pid', 420, 'app', 128],
   logger: ['controller.log', 420, 'app', 131072]
 };
-['home', 'input', 'catalog', 'ribbon'].forEach(function (prefix) {
+var channelPrefixes = ['home', 'input', 'catalog', 'ribbon'];
+channelPrefixes.forEach(function (prefix) {
   records[prefix + '-request'] = [prefix + '-request.json', 432, 'channel'];
   records[prefix + '-response'] = [prefix + '-response.json', 432, 'channel'];
 });
@@ -1328,7 +1344,57 @@ function channelSession(directory, settings, create, action) {
     return session(channel, settings, action);
   });
 }
-prepare.readChannelRecord = function (directory, kind) {
+// Hints only skip work. Atomic replacement changes the inode. Bound skips
+// for legacy filesystems with coarse timestamps or recycled inode numbers.
+// Only a successful checked read can populate the caller's snapshot.
+prepare.channelRequestHints = function (directory, seen) {
+  return channelSession(
+    directory,
+    { role: 'channel', operation: 'record' },
+    false,
+    function (s) {
+      var hints = {};
+      channelPrefixes.forEach(function (prefix) {
+        try {
+          var kind = prefix + '-request';
+          var stat = fs.lstatSync(records[kind][0]);
+          var prior = seen && seen[kind];
+          if (prior && prior.skips < 5 && unchanged(prior.stat, stat)) {
+            prior.skips++;
+            return;
+          }
+          hints[prefix] = true;
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+          if (seen) delete seen[kind];
+        }
+      });
+      s.check();
+      return hints;
+    }
+  );
+};
+// A change is only a hint to repeat the checked read. Keep the watcher
+// on the selected channel directory across atomic file replacements.
+prepare.watchChannelRecord = function (directory, kind, changed) {
+  if (
+    (kind !== 'presentation-handoff' && kind !== 'ribbon-request') ||
+    typeof changed !== 'function'
+  )
+    fail();
+  return channelSession(
+    directory,
+    { role: 'channel', operation: 'record' },
+    false,
+    function (s) {
+      s.check();
+      return fs.watch('.', function (event, name) {
+        if (!name || String(name) === records[kind][0]) changed();
+      });
+    }
+  );
+};
+prepare.readChannelRecord = function (directory, kind, seen) {
   var record =
     Object.prototype.hasOwnProperty.call(records, kind) && records[kind];
   if (!record || record[2] !== 'channel') fail();
@@ -1337,12 +1403,13 @@ prepare.readChannelRecord = function (directory, kind) {
     { role: 'channel', operation: 'record' },
     false,
     function (s) {
-      var value = s.read(record[0], 2 * 1024 * 1024);
+      var value = s.read(record[0], record[3] || 2 * 1024 * 1024);
       if (!value) {
         var error = Error('channel record unavailable');
         error.code = 'ENOENT';
         throw error;
       }
+      if (seen) seen[kind] = { stat: value.stat, skips: 0 };
       return value.bytes.toString('utf8');
     }
   );
@@ -1637,6 +1704,7 @@ prepare.publishStopGeneration = function (directory, options) {
     throw error;
   }
 };
+prepare.isLocal = isLocal;
 prepare.readConfiguration = function (directory, kind) {
   if (kind !== 'key' && kind !== 'apps')
     fail(

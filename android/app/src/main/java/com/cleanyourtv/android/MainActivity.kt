@@ -74,8 +74,14 @@ internal fun inspectionResult(config: String, inspect: () -> String): String {
 
 class MainActivity : Activity() {
     private lateinit var web: WebView
+    private val operationListener: (String) -> Unit = ::queueEvent
+    private fun queueEvent(event: String) {
+        ui.post { if (!isDestroyed && Operation.listener === operationListener) emit(event) }
+    }
+    private var attached = false
     private val ui = Handler(Looper.getMainLooper())
     @Volatile private var inspecting = false
+    private val projectUrl = "https://github.com/Razdva122/clean-your-tv-lg-webos"
     private val privacyGuide = Regex("""https://github\.com/Razdva122/clean-your-tv-lg-webos/blob/release/next/docs/PRIVACY(?:\.ru)?\.md#[a-z-]+""")
     private val discovery = TvDiscovery(::discoverTvs, { ui.post(it) }, ::emit)
     private val entry = "file:///android_asset/ui/index.html"
@@ -128,7 +134,8 @@ class MainActivity : Activity() {
             }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url ?: return true
-                if (request.isForMainFrame && request.hasGesture() && privacyGuide.matches(url.toString())) {
+                if (request.isForMainFrame && request.hasGesture() &&
+                    (url.toString() == projectUrl || privacyGuide.matches(url.toString()))) {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, url))
                     } catch (_: android.content.ActivityNotFoundException) {
@@ -145,9 +152,18 @@ class MainActivity : Activity() {
             }
         }
         web.loadUrl(entry)
-        Operation.listener = { event -> ui.post { emit(event) } }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (Operation.listener !== operationListener) {
+            Operation.listener = operationListener
+            // A different window received events. Rebuild from the process snapshot.
+            if (attached) web.reload()
+            attached = true
         }
     }
 
@@ -293,7 +309,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() { web.evaluateJavascript("window.goBack && window.goBack()", null) }
     override fun onDestroy() {
         discovery.close()
-        Operation.listener = null
+        if (Operation.listener === operationListener) Operation.listener = null
         web.removeJavascriptInterface("CYTV")
         web.destroy()
         super.onDestroy()

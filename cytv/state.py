@@ -16,12 +16,18 @@ import uuid
 from .errors import UserError, LocalRecoveryError, is_storage_full
 
 
+REINSTALL_HOMES = (None, 'cytv', 'home-chooser')
+
+
 class RootReinstall(NamedTuple):
     stage: str
     payload: str
     operation: str
     variant: Optional[str]
     pin: str
+    # Home button choice made before removal (#997): None when no choice was
+    # offered, else 'cytv' or 'home-chooser'. A resumed reinstall keeps it.
+    home: Optional[str] = None
 
 
 def sync_directory(path):
@@ -82,15 +88,15 @@ def private_write(path, data):
             os.unlink(name)
 
 
-def _read_with_windows_retry(read):
-    for attempt in range(3):
+def _read_with_windows_retry(read, *, delays=(0.05, 0.1)):
+    for attempt in range(len(delays) + 1):
         try:
             return read()
         except PermissionError as error:
             # Windows file opens can report sharing violations as plain EACCES.
-            if platform != 'win32' or getattr(error, 'winerror', None) not in (None, 32, 33) or attempt == 2:
+            if platform != 'win32' or getattr(error, 'winerror', None) not in (None, 32, 33) or attempt == len(delays):
                 raise
-            sleep(0.05 * (attempt + 1))
+            sleep(delays[attempt])
 
 
 SSH_IDENTITY_REVIEW = 'ssh-identity-review.json'
@@ -315,7 +321,8 @@ class Store:
     @staticmethod
     def _read_profile(path):
         try:
-            raw = _read_with_windows_retry(path.read_text)
+            # A profile can still be locked after the short receipt retry window.
+            raw = _read_with_windows_retry(path.read_text, delays=(0.05, 0.1, 0.2, 0.4))
         except PermissionError:
             raise LocalRecoveryError('profile-access', 'profile') from None
         saved = json.loads(raw)
@@ -428,6 +435,7 @@ class Store:
         payload = receipt.get('root_reinstall_payload')
         variant = receipt.get('root_reinstall_variant')
         pin = receipt.get('root_reinstall_pin')
+        home = receipt.get('root_reinstall_home')
         installing = pending and pending['action'] in ('install', 'activate-root')
         native = (installing and pending.get('home_backend') == 'c1-native-gate'
                   and pending.get('requires_updater') is False and 'recovery_protocol' not in pending
@@ -439,10 +447,11 @@ class Store:
         if (not isinstance(payload, str) or not re.fullmatch('[a-f0-9]{64}', payload)
                 or variant not in (None, 'node012-beta')
                 or not isinstance(pin, str) or not re.fullmatch('[a-f0-9]{64}', pin)
-                or not isinstance(operation, str) or not re.fullmatch('[a-f0-9]{32}', operation)):
+                or not isinstance(operation, str) or not re.fullmatch('[a-f0-9]{32}', operation)
+                or home not in REINSTALL_HOMES):
             return None
         if installing and (native or pending.get('recovery_protocol') == 'root-final-readback-v1'):
-            return RootReinstall('installing', payload, operation, variant, pin)
+            return RootReinstall('installing', payload, operation, variant, pin, home)
         if (receipt['action'] != 'uninstall' or receipt.get('recovery_protocol') != 'clean-removal-v1'
                 or receipt.get('full_project') is not True):
             return None
@@ -450,8 +459,8 @@ class Store:
         if (receipt.get('stage') == 'verified-clean' and isinstance(result, dict)
                 and result.get('removed') is True and result.get('verified_clean') is True
                 and result.get('restart_required') is not True):
-            return RootReinstall('verified' if pending else 'removed', payload, operation, variant, pin)
-        return RootReinstall('removing', payload, operation, variant, pin) if pending else None
+            return RootReinstall('verified' if pending else 'removed', payload, operation, variant, pin, home)
+        return RootReinstall('removing', payload, operation, variant, pin, home) if pending else None
 
     def root_reinstall_lineage(self, profile, payload):
         if payload is None:
@@ -460,7 +469,8 @@ class Store:
         if not saved or saved.stage != 'removed' or saved.payload != payload:
             raise UserError('The saved Root reinstallation changed. Return to the start screen and check again.')
         return {'root_reinstall_payload': saved.payload, 'root_reinstall_variant': saved.variant,
-                'root_reinstall_pin': saved.pin}
+                'root_reinstall_pin': saved.pin,
+                **({'root_reinstall_home': saved.home} if saved.home is not None else {})}
 
     def begin(self, profile, action, **values):
         path = self.device_dir(profile) / 'operation.json'
@@ -487,22 +497,28 @@ class Store:
                 completed.unlink()
                 sync_directory(path.parent)
 
+    def needs_update_setup(self, profile):
+        # Advisory only. Never authorize an upload or a retry from this marker.
+        return (profile.get('edition') == 'no-root' and profile.get('connection') == 'root-ssh'
+                and (self.device_path(profile) / 'update-setup-needed.json').is_file())
+
+    def clear_update_setup(self, profile):
+        if self.needs_update_setup(profile):
+            path = self.device_path(profile) / 'update-setup-needed.json'
+            path.unlink(missing_ok=True)
+            sync_directory(path.parent)
+
     def finish(self, profile):
         path = self.device_dir(profile) / 'operation.json'
         path.unlink(missing_ok=True)
         sync_directory(path.parent)
 
-    def request_clean_removal(self, profile, *, root_reinstall_payload=None, removal_operation=None):
+    def request_clean_removal(self, profile, *, root_reinstall_payload=None,
+                              root_reinstall_home=None, hd_slots=None):
         """Record desired absence under the host lock, without TV authority."""
         directory = self.device_path(profile)
         operation_path = directory / 'operation.json'
         original_bytes, previous = self._read_operation(operation_path, require_access=True)
-        if removal_operation is not None:
-            if not isinstance(removal_operation, str) or not re.fullmatch('[a-f0-9]{32}', removal_operation):
-                raise ValueError('Invalid removal operation')
-            if previous and (previous.get('recovery_protocol') != 'clean-removal-v1'
-                             or previous.get('removal_operation') != removal_operation):
-                raise UserError('Removal evidence changed. Recovery data was kept.', reason_code='pending-operation')
         if previous and previous.get('recovery_protocol') == 'clean-removal-v1':
             return previous
         completed = directory / 'clean-removal.json'
@@ -510,16 +526,19 @@ class Store:
             value = json.loads(completed.read_text())
             if value.get('recovery_protocol') != 'clean-removal-v1' or value.get('stage') != 'verified-clean':
                 raise UserError('Removal evidence changed. Recovery data was kept.')
-            if removal_operation is not None and value.get('removal_operation') == removal_operation:
-                raise UserError('Removal evidence changed. Recovery data was kept.', reason_code='pending-operation')
             # A new explicit Remove is a new goal. Try again retains the active
             # pending above; a completed goal never regains destructive power.
             private_write(directory / ('clean-removal-history-'+uuid.uuid4().hex+'.json'), completed.read_bytes())
-        identifier = removal_operation or uuid.uuid4().hex
+        identifier = uuid.uuid4().hex
         value = {'action':'uninstall', 'full_project':True,
                  'recovery_protocol':'clean-removal-v1', 'removal_operation':identifier,
                  'product_operation':identifier, 'diagnostic_id':uuid.uuid4().hex,
                  'stage':'requested', 'removal_reason':'removal-requested'}
+        from .lightweight import possible_hd_install
+        if possible_hd_install(previous or {}):
+            if hd_slots is None:
+                raise UserError('Removal evidence changed. Recovery data was kept.', reason_code='pending-operation')
+            value['hd_slots'] = hd_slots
         if root_reinstall_payload is not None:
             if profile['edition'] != 'root' or not re.fullmatch('[a-f0-9]{64}', root_reinstall_payload):
                 raise ValueError('Invalid Root reinstall payload')
@@ -534,6 +553,12 @@ class Store:
             value['root_reinstall_payload'] = root_reinstall_payload
             value['root_reinstall_variant'] = profile.get('root_variant')
             value['root_reinstall_pin'] = hashlib.sha256(pins).hexdigest()
+            if root_reinstall_home is not None:
+                if root_reinstall_home not in REINSTALL_HOMES:
+                    raise ValueError('Invalid Root reinstall Home choice')
+                value['root_reinstall_home'] = root_reinstall_home
+        elif root_reinstall_home is not None:
+            raise ValueError('Home choice requires a Root reinstall payload')
         if previous is None and not (directory/'known_hosts').exists():value['connection_pending']=True
         if previous is not None:
             original = 'removal-original-' + identifier + '.json'
@@ -559,6 +584,7 @@ class Store:
                 or value.get('result',{}).get('restart_required') is True):
             raise UserError('Removal is not verified. Recovery data was kept.')
         private_write(self.device_dir(profile) / 'clean-removal.json', json.dumps(value).encode())
+        self.clear_update_setup(profile)
         self.finish(profile)
         self.diagnostic_removal=value
 

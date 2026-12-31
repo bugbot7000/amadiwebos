@@ -83,6 +83,11 @@ class KeyfilterGuardTests(unittest.TestCase):
         if boot_wait: mode = '--guard-boot-wait-input'
         elif wait_input: mode += '-wait-input'
         elif reconnect: mode += '-reconnect'
+        # On macOS the first launch of a newly built fixture can consume the
+        # broker's entire one-second startup window before guard() even runs.
+        # Complete host executable validation before timing the protocol.
+        if os.uname().sysname == 'Darwin':
+            self.assertEqual(self.run_guard('--selfcheck')[1], 0)
         p = subprocess.Popen([str(self.binary), mode, TOKEN, str(ir), str(cr), str(rw), str(seconds)],
                              pass_fds=(ir, cr, rw), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         for fd in (ir, cr, rw): os.close(fd)
@@ -133,6 +138,22 @@ class KeyfilterGuardTests(unittest.TestCase):
         out, err = p.communicate(timeout=7)
         self.assertEqual(err, '')
         return json.loads(out)
+    def test_idle_guard_keeps_identical_health_and_handles_partial_frames(self):
+        p, iw, cw = self.armed()
+        health = self.root/'volatile/health'
+        with health.open() as initial:
+            os.write(iw, b'PI')
+            time.sleep(.12)
+            self.assertTrue(os.path.samestat(os.fstat(initial.fileno()), health.stat()))
+            os.write(iw, b'NG\n')
+            deadline = time.monotonic() + 1
+            while os.path.samestat(os.fstat(initial.fileno()), health.stat()):
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.01)
+            os.write(cw, b'P')
+            os.write(iw, b'ESCAPE\n')
+            self.assertEqual(self.finish(p)['reason'], 'escape')
+
     def test_stock_identity_requires_immutable_home_for_nonroot_owners(self):
         # Interpose only kernel observations; execute the guardian's actual
         # identity check against the real configured file, including its inode.
@@ -686,6 +707,42 @@ int main(void) {
         self.assertEqual(self.run_guard('--restore-routing')[1], 0)
         self.assertEqual(latch.read_bytes(), saved)
 
+    def test_boot_restore_records_only_the_first_off_without_granting_resume(self):
+        log = self.root/'state/native.log'
+        log.touch(mode=0o600)
+        for previous in ('explicit_off', 'escape', 'input_lost', 'normal_shutdown', None):
+            with self.subTest(previous=previous):
+                latch = self.root/'state/stopped'
+                latch.unlink(missing_ok=True)
+                if previous:
+                    latch.write_text(f'{TOKEN} {previous}\n')
+                    latch.chmod(0o600)
+                log.write_text('')
+                with mock.patch.dict(os.environ, CYTV_BOOT_RESTORE='1'):
+                    for mode in ('--restore-routing', '--restore'):
+                        self.assertEqual(self.run_guard(mode)[1], 0)
+                fresh = previous in (None, 'normal_shutdown')
+                expected = 'explicit_off' if fresh else previous
+                self.assertEqual(self.run_guard('--status')[0]['reason'], expected)
+                self.assertEqual(self.run_guard('--retire-boot', TOKEN)[1], 1)
+                self.assertEqual([json.loads(line) for line in log.read_text().splitlines()],
+                                 [{'event':'boot-restore-off', 'token':TOKEN}] if fresh else [])
+
+    def test_manual_off_and_unavailable_log_never_gain_a_boot_origin(self):
+        log = self.root/'state/native.log'
+        log.touch(mode=0o600)
+        self.assertEqual(self.run_guard('--restore')[1], 0)
+        with mock.patch.dict(os.environ, CYTV_BOOT_RESTORE='1'):
+            self.assertEqual(self.run_guard('--restore-routing')[1], 0)
+            self.assertEqual(log.read_bytes(), b'')
+            target = self.root/'original'
+            log.rename(target)
+            log.symlink_to(target)
+            (self.root/'state/stopped').unlink()
+            self.assertEqual(self.run_guard('--restore-routing')[1], 0)
+            self.assertEqual(self.run_guard('--status')[0]['reason'], 'explicit_off')
+            self.assertEqual(target.read_bytes(), b'')
+
     def test_verified_system_shutdown_allows_retirement_but_explicit_off_revokes_it(self):
         systemctl = self.root/'systemctl'
         systemctl.write_text('#!/bin/sh\n[ "$*" = is-system-running ] || exit 4\nprintf "stopping\\n"\nexit 1\n')
@@ -881,6 +938,22 @@ int main(void) {
         s,rc=self.run_guard('--restore'); self.assertEqual(rc,0)
         self.assertTrue(s['stopped']); self.assertTrue((self.root/'luna-calls').is_file(),'standalone native restore must release UI')
         self.assertEqual(len((self.root/'luna-calls').read_text().splitlines()),2)
+    def test_restore_bounds_close_failure_details_and_keeps_refusals(self):
+        for raw, expected in (('bad PRIVATE', 'invalid-reply'), ('{}', 'invalid-reply'),
+                              ('{"returnValue":false,"errorCode":-42}', 'rejected--42'),
+                              ('{"returnValue":false,"errorCode":"42"}', 'rejected'),
+                              ('{"returnValue":false,"errorCode":12345,"errorText":"PRIVATE"}', 'rejected')):
+            with self.subTest(raw=raw):
+                (self.root/'luna-close-reply').write_text(raw)
+                result, rc = self.run_guard('--restore')
+                self.assertEqual(rc, 1)
+                self.assertEqual(result.get('close_result'), expected)
+                self.assertNotIn('PRIVATE', str(result))
+        (self.root/'luna').write_text('#!/bin/sh\nexit 1\n')
+        result, rc = self.run_guard('--restore')
+        self.assertEqual(rc, 1)
+        self.assertEqual(result.get('close_result'), 'command-failed')
+
     def test_restore_separates_ls2_failure_from_an_unverified_effect_lock(self):
         rejection = '{"returnValue":false,"errorCode":41}'
         for name in ('luna-close-reply', 'luna-reply'):
@@ -892,6 +965,7 @@ int main(void) {
                 result, rc = self.run_guard('--restore')
                 self.assertEqual(rc, 1)
                 self.assertEqual(result['reason'], 'ui_release_failed')
+                self.assertEqual(result.get('close_result'), 'rejected-41' if name == 'luna-close-reply' else None)
                 self.assertTrue(result['stopped'])
                 self.assertTrue(result['stock_verified'])
                 self.assertEqual(result['guardian_pid'], 0)

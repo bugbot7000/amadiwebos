@@ -70,8 +70,16 @@ function validScreensaver(method, payload, object) {
 module.exports = function (fs, dir, options) {
   options = options || {};
   var pending = null,
+    observing = false,
+    readingScreensaverStatus = false,
     now = options.now || Date.now,
-    later = options.later || setTimeout;
+    later = options.later || setTimeout,
+    monotonic =
+      options.monotonic ||
+      function () {
+        var t = process.hrtime();
+        return t[0] * 1000 + t[1] / 1000000;
+      };
   var inputs = options.inputs === true,
     catalog = options.catalog === true,
     ribbon = options.ribbon === true,
@@ -90,11 +98,24 @@ module.exports = function (fs, dir, options) {
   return function (method, payload) {
     var object =
       payload && typeof payload === 'object' && !Array.isArray(payload);
+    var fullscreen = ribbon && method === 'fullscreenHomeContext';
+    var browserOnly =
+      fullscreen &&
+      object &&
+      payload.browserOnly === true &&
+      Object.prototype.hasOwnProperty.call(payload, 'browserOnly');
     var generation =
-      method === 'presentationDismissed' && object ? payload.generation : null;
+      (fullscreen || method === 'presentationDismissed') && object
+        ? payload.generation
+        : null;
     if (
       (ribbon
-        ? ['presentationContext', 'ribbonSession']
+        ? [
+            'presentationContext',
+            'ribbonSession',
+            'handoffSession',
+            'fullscreenHomeContext'
+          ]
         : catalog
           ? ['listApps']
           : inputs
@@ -110,12 +131,14 @@ module.exports = function (fs, dir, options) {
       ).indexOf(method) < 0 ||
       (screensaverMethods.indexOf(method) !== -1 &&
         !validScreensaver(method, payload, object)) ||
-      ((method === 'presentationContext' || method === 'ribbonSession') &&
+      ((method === 'presentationContext' ||
+        method === 'ribbonSession' ||
+        method === 'handoffSession') &&
         (!object || Object.keys(payload).length !== 0)) ||
-      (method === 'presentationDismissed' &&
+      ((fullscreen || method === 'presentationDismissed') &&
         (!object ||
-          Object.keys(payload).length !== 1 ||
-          Object.keys(payload)[0] !== 'generation' ||
+          Object.keys(payload).length !== (browserOnly ? 2 : 1) ||
+          !Object.prototype.hasOwnProperty.call(payload, 'generation') ||
           typeof generation !== 'number' ||
           !isFinite(generation) ||
           Math.floor(generation) !== generation ||
@@ -133,7 +156,15 @@ module.exports = function (fs, dir, options) {
         returnValue: false,
         errorText: 'Invalid Home request'
       });
-    if (pending) {
+    // Older Helpers may ignore the optional handoff query. A physical Home
+    // or a newer observer may immediately replace it on the ribbon channel.
+    // Back must reach Helper before its retry timer. Only the read-only
+    // screensaver status poll may yield to a validated dismissal.
+    if (
+      pending &&
+      !observing &&
+      !(readingScreensaverStatus && method === 'presentationDismissed')
+    ) {
       // Startup and Add app can ask for the same catalog at the same time.
       if (catalog) return pending;
       return Promise.resolve({
@@ -142,9 +173,14 @@ module.exports = function (fs, dir, options) {
         diagnostic: diagnostics.describe('home', 'wait', { code: 'BUSY' })
       });
     }
-    pending = new Promise(function (finish) {
+    // Keep the existing wire method so an older Helper still returns context.
+    if (fullscreen) method = 'presentationContext';
+    observing = method === 'handoffSession';
+    readingScreensaverStatus = method === 'screensaverStatus';
+    var task = new Promise(function (finish) {
       var id = nonce(),
         deadline = now() + 5000,
+        localDeadline = monotonic() + 5000,
         fastReads = ribbon && method === 'presentationContext' ? 4 : 0,
         operation = 'write',
         lastFailure = null;
@@ -160,6 +196,13 @@ module.exports = function (fs, dir, options) {
         )
           request.mediaUrl = payload.mediaUrl;
         if (method === 'presentationDismissed') request.generation = generation;
+        if (fullscreen) {
+          // A retained Helper knows only pauseGeneration. It must still
+          // return context without sending a broad player key.
+          if (browserOnly) request.browserPauseGeneration = generation;
+          else request.pauseGeneration = generation;
+          request.pauseUntil = now() + 1500;
+        }
         require('./state-permissions').atomicRecord(
           dir,
           prefix + '-request',
@@ -190,6 +233,18 @@ module.exports = function (fs, dir, options) {
         return;
       }
       function poll() {
+        if (task && pending !== task)
+          return finish({ returnValue: false, superseded: true });
+        if (monotonic() >= localDeadline || now() >= deadline) {
+          finish({
+            returnValue: false,
+            errorText: 'Home Helper did not respond',
+            diagnostic:
+              lastFailure ||
+              diagnostics.describe('home', 'wait', { code: 'TIMEOUT' })
+          });
+          return;
+        }
         operation = 'read';
         try {
           var raw = require('./state-permissions').readChannelRecord(
@@ -206,16 +261,6 @@ module.exports = function (fs, dir, options) {
         } catch (e) {
           lastFailure = diagnostics.describe('home', operation, e);
         }
-        if (now() >= deadline) {
-          finish({
-            returnValue: false,
-            errorText: 'Home Helper did not respond',
-            diagnostic:
-              lastFailure ||
-              diagnostics.describe('home', 'wait', { code: 'TIMEOUT' })
-          });
-          return;
-        }
         // A warm Home window stays transparent until it gets this reply.
         // Bound the extra reads even if the TV's wall clock moves backwards.
         if (fastReads > 0) {
@@ -226,14 +271,15 @@ module.exports = function (fs, dir, options) {
       poll();
     }).then(
       function (reply) {
-        pending = null;
+        if (pending === task) pending = null;
         return reply;
       },
       function (error) {
-        pending = null;
+        if (pending === task) pending = null;
         throw error;
       }
     );
-    return pending;
+    pending = task;
+    return task;
   };
 };

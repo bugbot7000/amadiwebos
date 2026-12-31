@@ -1,11 +1,27 @@
-# Clean Your TV tile — unreleased
+# CYTV Root Setup and CYTV No-root Setup
 
-The Clean Your TV tile is an unpublished Homebrew Channel candidate for compatible,
-already-rooted TVs. It can install Root or offer No-root when its compatibility checks
-select that edition.
-The current public installation paths are the desktop and Android installers.
-The candidate and its catalog draft still require exact-package TV acceptance,
-public asset verification, screenshots, human review and catalog approval.
+See the [Homebrew Channel walkthrough](../README.md#install-with-homebrew-channel) for the two repository addresses. For the Developer Mode route, see [No-root setup](#standalone-no-root-setup).
+
+## Standalone pairing
+
+CYTV No-root Setup, Home and Helper in the Homebrew catalogs require webOS 4.0 or later. On older TVs, start with the [computer installer](../docs/INSTALL.md).
+The wizard can show **2/2** even when Helper cannot store a pairing key.
+
+If Helper says storage is unavailable, press **Back**. If you have never paired
+this standalone installation, remove its Helper, Home and No-root Setup tiles
+before switching to the computer installer. If Helper was paired before, press **Home**
+three times within two seconds to stop it. Before removing the tiles, check
+that LG Home opens and the CYTV input disappears. If you
+cannot confirm this, [ask for help](../docs/FEEDBACK.md) before switching.
+
+## CYTV Root Setup
+
+Use these catalogs for clean installation only. Check the [catalog status](../README.md#install-with-homebrew-channel)
+before adding them. Testing covered the rooted LG C3 with Home Chooser and
+working Python. For an existing computer installation, recover with the computer.
+The previous multi-tile edition can deny the TV Setup recovery request.
+See the [hardware limitations](../docs/RELEASE-1.38.1.md).
+
 [Desktop setup](../docs/INSTALL.md) · [Android setup](../android/README.md) ·
 [Localized guides](../docs/LANGUAGES.md)
 
@@ -15,7 +31,15 @@ bundled pinned ARMv7 Python 3.13 runtime. Runtime preparation requires 320 MiB f
 after Installer is installed. Allow additional space for the selected IPK and
 package-manager staging. See the acceptance record for measured package bytes.
 
-For a fresh Root setup, choose **Install and activate** and confirm once.
+Root Setup automatically uses Home Chooser when it is installed. Otherwise
+Clean Your TV handles Home directly.
+
+If another launcher is active before installation, choose **Open Home Chooser**,
+select LG Home and return. Setup checks automatically. Choose **Install** and
+confirm. After setup, choose **Open Home Chooser** and select **Clean Your TV
+Home**. Wait for the check mark and Done before leaving. If LG Home still opens, confirm your choice again. Change Home stays off.
+
+For a fresh Root setup without Home Chooser, choose **Install and activate** and confirm once.
 This includes preparing the bundled Python runtime when needed. The Installer checks the payload and
 the TV again before submitting the packages. It requests activation after
 verifying installation. Restore LG Home cancels outstanding setup approval. After an
@@ -36,7 +60,10 @@ controller stays stopped. If Home fails to open, choose **Recovery** to inspect
 an available product rollback or use the computer installer. **Restore LG Home**
 restores LG button routing. It does not change the installed product version.
 
-For an existing older edition, continue on the computer when prompted. Returning
+For an existing older edition, continue on the computer when prompted.
+If Recovery reports a permission error after opening an installation made
+with the desktop installer, use the original installer on the computer to
+check its status. Leave the TV's service permissions unchanged. Returning
 from the single-tile generation to the older edition requires complete removal
 and a fresh installation of that edition. The tile cannot restore that earlier
 generation. Desktop and Android distributions can install an edition-specific
@@ -63,8 +90,10 @@ back from **Recovery**.
 On a fresh supported TV, the installer selects Root by default. If the
 Root checks confirm that standard Root cannot control Home and the bundled
 No-root components pass their own checks, the installer selects No-root.
-Confirm installation once, then choose **Allow** when webOS asks to pair the
-TV remote control. Reopen the installer to check or continue the same request.
+Confirm installation once. Home Helper reads the app list, inputs, active
+window and power state through local TV services without a remote-control
+pairing prompt. Standalone No-root still needs pairing. Reopen the installer
+to check or continue the same request.
 Verified No-root setup keeps the same Clean Your TV tile.
 
 If a supported Root backend requires the desktop installer, continue on a
@@ -88,11 +117,18 @@ For candidate testing on webOS 11 or later, use
 [Homebrew Channel 0.8.0](https://github.com/webosbrew/webos-homebrew-channel/releases/tag/v0.8.0)
 or later. Version 0.8.0 is the first published release that includes #233.
 Verify access by opening the Installer app on the TV and checking its status.
+If Homebrew denies access during removal, update Homebrew and choose
+**Check status**. This reads the saved removal request without submitting it again.
 If access remains denied, use the published computer or Android installer.
 
 The list of checks shows what passed, the current installation stage and any
 failure the Installer could confirm. Choose **Check status** to inspect the
 existing operation. The error screen describes the cause and the next step.
+
+After an interruption, reopen Root Setup, including for its local No-root
+option. Choose **Check status** and use **Continue original operation** only
+when offered. A missing reply does not establish that installation failed.
+If Setup cannot save the request before starting, it submits nothing.
 
 Choose **Save diagnostic report** and scan the QR with your phone. The
 project's support page offers a JSON file in the same diagnostic format as
@@ -107,9 +143,11 @@ requires an existing trusted root execution path; it is not an Installer `exec`
 permission solution. No Homebrew/shared ACL, appinfo permission experiment,
 root-check relaxation or automatic service restart is added here.
 
-The candidate package ID is `io.github.razdva122.cytvinstaller`. Earlier TV
-observations cover the draft ID `com.cleanyourtv.installer`. Homebrew treats
-the new ID as a separate application, with its own installation and removal.
+The short catalogs use `click.cytv.installer` for Root Setup and
+`click.cytv.setup` for No-root Setup. Standalone Home and Helper use
+`click.cytv.home` and `click.cytv.helper`. Older `io.github.razdva122`
+installations have separate storage. Restore LG Home and remove the old
+edition using its own controls before switching. Settings do not transfer.
 Homebrew updates the tile and its setup client. Product updates use the signed
 release for the installed edition.
 
@@ -117,15 +155,18 @@ To remove the product from the TV, open **Settings → Advanced → Clean Your T
 recovery** in Root Home, choose **Remove complete product**, and confirm. If a
 full restart is requested, restart the TV, reopen Clean Your TV and choose
 **Continue after restarting**. After the installer verifies removal and restores
-LG Home, **Remove Installer** also removes the tile. Removing only the tile
-through Homebrew leaves installed product components. External component removal,
-emergency release, standby and separate cold boot still require physical acceptance.
+LG Home, **Remove Installer** also removes the tile. Deleting Root Setup alone
+keeps Root Home and its updater active. Keep Setup for on-TV recovery and
+complete removal. If you already deleted it, use the computer installer
+with your saved Root connection.
+
+External component removal, emergency release, standby and separate cold boot still require physical acceptance.
 
 ## Development and publication gates
 
 Build and CI artifacts are development candidates. They do not authorize a public
-release or catalog submission. `homebrew/release.json` is absent; promotion remains
-disabled until exact-artifact TV acceptance and meaningful human review are recorded.
+release or catalog submission. The [approval](release.json) covers the exact Root Setup package for the limited
+[C3 scope](../docs/RELEASE-1.38.1.md). The catalogs require separate verification.
 
 Required evidence includes clean setup, storage/staging measurement, both client
 handoffs, upgrade/rollback, System Updater setup, setup with and without
@@ -153,3 +194,42 @@ After building the desktop payload, generate a stock Homebrew Channel catalog fr
 ```sh
 .venv-cytv/bin/python -m homebrew.component_catalog --desktop-payload build/cytv/payload --resolution 1920x1080 --base-url https://example.org/private-components --output build/private-components
 ```
+
+## Private two-package No-root trial
+
+<a id="standalone-no-root-setup"></a>
+
+Use a clean Developer Mode profile or an existing standalone test pair. Never install over an active Root, desktop-managed or Installer-managed setup. Do not mix the pair with the four-card catalog. This experimental feed has no managed rollback or OTA channel.
+
+From the checkout root after dependency setup, build a fresh feed and test its packaged web runtime with Chrome. Substitute the URL of the private server reachable from the TV. No server starts during the build.
+
+```sh
+.venv-cytv/bin/python -m homebrew.two_package --resolution 1920x1080 --base-url http://example.org:18792 --output build/private-pair
+.venv-cytv/bin/python -m homebrew.tests.setup_feed build/private-pair
+.venv-cytv/bin/python -m homebrew.tests.two_package build/private-pair
+```
+
+Serve the output directory at the chosen URL. Add its `apps.json` in Homebrew Channel. The only initial card is **CYTV No-root Setup**. This optional web wizard requests application query and launch access. It does not own pairing, updates or startup.
+
+1. Install and open Setup. Follow the highlighted step into Homebrew and accept the component catalog if asked. The catalog at `components/apps.json` contains only **1. CYTV Home** and **2. CYTV Helper**.
+2. If Homebrew returns to the Setup detail card, press Back to reach the list. Select the indicated card and confirm installation in Homebrew. Reopen Setup after each installation. It rechecks presence on return and skips installed apps. Use **Check again** if needed. Homebrew does not report whether you accepted the catalog. Setup remembers the request and opens Homebrew normally on return. If the card is missing, select **Add catalog again**.
+3. At 2/2 use **Versions in Homebrew** to compare or update both components, especially on an existing installation. The checklist reports presence and catalog versions only. It cannot certify installed versions or pairing. After updating Helper, fully restart webOS before testing. Standby can leave the old controller running.
+4. Open **CYTV Helper**. If prompted, choose **Pair with LG** and confirm on the TV. A stopped Helper requires explicit confirmation to resume. Check the physical Home button before removing only Setup.
+
+Setup refuses to guide installation if a managed runtime or either old companion is present, or a required query fails. The separate Installer tile can remain after a complete removal. Its presence alone does not establish that the managed runtime is active.
+
+If Setup finds a previous Helper, stop that Helper by pressing Home three times within two seconds. Select **Check again** in Setup. If Setup still cannot confirm the previous Helper has stopped, check its status in the original installer before proceeding.
+
+The standalone pair uses `io.github.razdva122.cytvhome` and `io.github.razdva122.cytvhelper`. Stop any previous Helper before enabling the new one. Desktop and managed IDs are unchanged.
+
+### Power-on and removal for the private pair
+
+With Home control enabled and **Stay on input at power-on** off, a ready Helper asks webOS to register Home as an input using the public interface. The firmware chooses what to restore. The pair does not force the last input, change the LG power setting or request additional privileges. On refusal the existing wake logic remains available. Network Home and Magic Remote have distinct routing.
+
+Before uninstalling, stop the running Helper with three short Home presses within two seconds. Wait for LG Home and confirm the CYTV input disappears before removing Helper and Home. Removing only Setup does not stop the pair. Disabling Home control or choosing **Stay on input at power-on** also requests withdrawal. If the input remains, keep the pair installed and check the Helper log before removing anything. Direct deletion of the running Helper cannot guarantee cleanup.
+
+Helper records an entry only after a successful add and matching readback. A pre-existing entry stays with its original installer. Interrupted requests keep their pending state and must be checked before recovery. The private pair is still awaiting acceptance on a TV without root installed.
+
+Home keeps the existing web launcher, Ribbon theme and screensaver assets. Helper owns the physical remote and TV pairing. On Home, idle and preview use the inline renderer. Outside Home, only a supported webOS idle offer can start the shared popup for built-in content. Personal media stays on Home. LG retains control if the renderer misses the visibility and focus deadline. Closing a screensaver session must never close Home by application ID.
+
+Before promotion verify both installation orders, fresh pairing, a populated app list, repeated physical Home over video, Ribbon and Back, idle on Home and in a supported external app, owner loss, emergency Stop, resume, software restart and standby. Record network Home separately from Magic Remote. Browser tests cannot establish the first visible frame on a TV.

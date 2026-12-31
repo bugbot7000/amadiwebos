@@ -16,6 +16,88 @@
       index = 0,
       busy = false,
       generation = 0;
+    var pair = window.CYTVTwoPackage === true,
+      stoppedHint = false,
+      firstOpen = false,
+      setup = false,
+      configured = false,
+      marker = 'tvhome.helper.configured';
+    try {
+      configured = pair && window.localStorage.getItem(marker) === '1';
+    } catch (_) {}
+    function caption(en, ru) {
+      return /^ru/i.test(
+        (document.documentElement && document.documentElement.lang) ||
+          (window.navigator && window.navigator.language) ||
+          ''
+      )
+        ? ru
+        : en;
+    }
+    function catalogReady() {
+      if (!pair) return;
+      if (configured) return;
+      configured = true;
+      try {
+        window.localStorage.setItem(marker, '1');
+      } catch (_) {}
+      if (panel && !panel.hidden && (setup || firstOpen)) close();
+      firstOpen = false;
+    }
+    function configure(request) {
+      rpc(
+        'luna://com.webos.applicationManager/getAppLoadStatus',
+        { appId: 'com.local.nativehome' },
+        function (reply) {
+          if (request !== generation || panel.hidden) return;
+          if (configured) return close();
+          var missing =
+            reply && reply.returnValue === true && reply.exist === false;
+          setup = !missing;
+          status.textContent = missing
+            ? caption(
+                'Install 2. Home Helper in Homebrew Channel, then open it.',
+                'Установите «2. Home Helper» в Homebrew Channel и откройте его.'
+              )
+            : caption(
+                'Pair with LG to load apps. Confirm the request on your TV.',
+                'Для загрузки приложений выполните сопряжение и подтвердите запрос на телевизоре.'
+              );
+          buttons[2].hidden = missing;
+          buttons[2].textContent = caption('Pair with LG', 'Сопряжение LG');
+          index = missing ? 3 : 2;
+          checking(false);
+        }
+      );
+    }
+    function enroll() {
+      var request = ++generation;
+      checking(true);
+      rpc(
+        'luna://com.webos.applicationManager/launch',
+        {
+          id: 'com.local.nativehome',
+          params: {
+            nativeHomePairingScreen: true,
+            nativeHomeLanguage: caption('en', 'ru')
+          }
+        },
+        function (_, outcome) {
+          if (request !== generation || panel.hidden) return;
+          if (outcome === 'success') {
+            close();
+            if (pair && window.NoRootHomeWindow)
+              window.NoRootHomeWindow.dismiss();
+            return;
+          }
+          status.textContent = caption(
+            'Check that Home Helper is installed, then retry.',
+            'Проверьте установку Home Helper и повторите попытку.'
+          );
+          checking(false);
+        }
+      );
+    }
     function t(s) {
       return window.HomeI18n ? window.HomeI18n.t(s) : s;
     }
@@ -116,6 +198,9 @@
       return result;
     }
     function renderDiagnostics() {
+      var home = window.NoRootHomeWindow;
+      var history = home && home.focusHistory && home.focusHistory();
+      if (history && history.length) diagnostic.home_focus = history;
       details.textContent = JSON.stringify(diagnostic, null, 2);
     }
     function showDiagnostics(show) {
@@ -140,6 +225,8 @@
     }
     function close() {
       generation++;
+      stoppedHint = false;
+      firstOpen = false;
       busy = false;
       startRequest = null;
       panel.hidden = true;
@@ -156,6 +243,8 @@
       var request = ++generation,
         startAccepted = startRequest && startRequest.outcome === 'success';
       checking(true);
+      setup = false;
+      if (pair) buttons[2].textContent = t('Start Helper');
       buttons[2].hidden = true;
       if (index === 2) index = 0;
       buttons[1].disabled = true;
@@ -168,11 +257,11 @@
       };
       if (startRequest) diagnostic.start_request = startRequest;
       renderDiagnostics();
-      function retry() {
+      function retry(delay) {
         setTimeout(function () {
           if (request === generation && !panel.hidden)
-            refresh(true, afterRejectedStart);
-        }, 1000);
+            refresh((retried || 0) + 1, afterRejectedStart);
+        }, delay || 1000);
       }
       rpc(
         'luna://com.local.nativehome.service/status',
@@ -181,7 +270,12 @@
           if (request !== generation || panel.hidden) return;
           diagnostic.helper_status = safeStatus(r, outcome, false);
           renderDiagnostics();
-          if (outcome === 'success' && r.blocked === true) {
+          if (
+            (outcome === 'success' && r.blocked === true) ||
+            (pair && stoppedHint && outcome !== 'success' && !startAccepted)
+          ) {
+            if (pair && !configured && !(r && r.running))
+              return configure(request);
             if (startAccepted && !retried) return retry();
             status.textContent = t(
               'Helper was stopped for safety. Start it only when you are ready to use Home control again.'
@@ -217,7 +311,24 @@
                 r.running === false &&
                 homeOutcome === 'rejected' &&
                 !homeBusy;
-              if (!retried && !homeKnown && (!stopped || startAccepted))
+              var needsSetup =
+                pair && !configured && !(helperKnown && r.running);
+              if (needsSetup && !homeKnown && !homeBusy)
+                return configure(request);
+              // Cold screensaverStatus can hold the Home broker for 5 s.
+              // For an unconfigured pair, make one final status read after
+              // that deadline. Never retry Start or pairing.
+              if (pair && homeBusy) {
+                if ((retried || 0) < 3) return retry();
+                if (
+                  retried === 3 &&
+                  needsSetup &&
+                  !startRequest &&
+                  failure.operation === 'wait'
+                )
+                  return retry(2500);
+              }
+              if (!retried && !homeKnown && (pair || !stopped || startAccepted))
                 return retry();
               buttons[1].disabled = !homeKnown;
               if (homeKnown) {
@@ -243,6 +354,14 @@
                 status.textContent = t('Status is unavailable.');
                 buttons[2].hidden =
                   helperKnown && !stopped && !(homeBusy && r.running === false);
+              }
+              if (pair) {
+                buttons[2].hidden = !stopped || startAccepted;
+                if (stopped && !startAccepted)
+                  status.textContent = caption(
+                    'Helper is stopped.',
+                    'Helper остановлен.'
+                  );
               }
               checking(false);
             }
@@ -345,6 +464,7 @@
             return;
           }
           if (i === 3) return refresh();
+          if (pair && setup) return enroll();
           var request = generation;
           confirmStart(
             function () {
@@ -357,6 +477,7 @@
             function (accepted, outcome) {
               if (request !== generation || panel.hidden) return;
               busy = false;
+              stoppedHint = false;
               startRequest = { outcome: outcome };
               diagnostic.start_request = startRequest;
               renderDiagnostics();
@@ -445,10 +566,19 @@
         var raw = event && event.detail;
         if (raw && raw.params) raw = raw.params;
         var params = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (params && typeof params.showHelper === 'boolean')
-          return params.showHelper;
-        raw = window.PalmSystem && window.PalmSystem.launchParams;
-        params = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!params || (!pair && typeof params.showHelper !== 'boolean')) {
+          var system = window.webOSSystem || window.PalmSystem;
+          raw = system && system.launchParams;
+          params = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        }
+        if (pair) {
+          stoppedHint = !!(
+            params &&
+            params.showHelper &&
+            params.helperStopped === true
+          );
+          if (stoppedHint && params.helperPaired === true) configured = true;
+        }
         return params && params.showHelper === true;
       } catch (_) {
         return false;
@@ -456,12 +586,31 @@
     }
     document.addEventListener('webOSRelaunch', function (e) {
       if (launchParams(e)) open();
+      else if (pair && panel && !panel.hidden) close();
     });
     window.HomeHelper = {
+      catalogReady: catalogReady,
+      needsCatalog: function () {
+        return pair && !configured;
+      },
       open: open,
       checkStopped: checkStopped,
       confirmStart: confirmStart
     };
     if (launchParams()) open();
+    else if (pair && !configured) {
+      var raw = (window.webOSSystem || window.PalmSystem || {}).launchParams;
+      if (!raw || raw === '{}') {
+        firstOpen = true;
+        diagnostic = { schema: 1, source: 'home-helper-panel' };
+        build();
+        panel.hidden = false;
+        checking(true);
+        buttons[1].disabled = true;
+        buttons[2].hidden = true;
+        status.textContent = t('Checking Home control…');
+        configure(++generation);
+      }
+    }
   })();
 });

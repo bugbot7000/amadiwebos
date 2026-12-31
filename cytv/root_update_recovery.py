@@ -3,13 +3,17 @@ import json
 import os
 import re
 import stat
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 from .errors import LocalRecoveryError
 from .root_rollback_recovery import STANDALONE_SOURCES
 from .state import private_write
 
 
+UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 RESTART_TOKEN = re.compile(r'[a-f0-9]{32}')
 
 SCRIPT = STANDALONE_SOURCES + r'''
@@ -295,6 +299,7 @@ def rollback_outcome_unknown(tx):
 
 def recover_update(manager, device, store, ownership, check, app, observe, close):
     from installation import terminal_install
+    from observed_install import OutcomeUnknown
 
     lease = ownership.status()
     if not lease or (lease['owner'], lease['journal']) != ('root-update', 'transaction.json'):
@@ -331,6 +336,10 @@ def recover_update(manager, device, store, ownership, check, app, observe, close
                 elif phase in ('installing', 'awaiting-launch'):
                     close()
                 return tx
+            # A normal OTA can lose the rollback receipt without ever having
+            # entered desktop recovery. Never submit the candidate again.
+            if rollback_outcome_unknown(tx):
+                raise InstallerOutcomeUnknown(rollback=True)
             if (record['terminal'] or tx['rollbackAttempted']
                     or tx['phase'] not in ('installing', 'recovery-required')
                     or evidence != {'submitted': submitted, 'terminal': None}):
@@ -356,8 +365,13 @@ def recover_update(manager, device, store, ownership, check, app, observe, close
                 tx = manager._save(tx, 'installing')
                 ownership.stage(record, 'installing')
 
-            result = observe(app, package, timeout=180, on_ready=on_ready,
-                             on_accepted=lambda event: audit.write('installer-accepted-' + tx['id'], event))
+            try:
+                result = observe(app, package, timeout=180, on_ready=on_ready,
+                                 on_accepted=lambda event: audit.write('installer-accepted-' + tx['id'], event))
+            except OutcomeUnknown:
+                if tx.get('installRecovery') != name:
+                    raise  # The observer failed before reserving a submission.
+                raise InstallerOutcomeUnknown(rollback=False) from None
             if tx.get('installRecovery') != name or not terminal_install(result, app):
                 raise InstallerOutcomeUnknown(rollback=False)
             tx['installEvidence']['terminal'] = {'success': True, 'event': result['event']}
@@ -460,9 +474,41 @@ def _observation(path, session):
     return None
 
 
-def run(installer, command):
-    from .gen2_pc_reboot import _clock_session
+def _clock_session():
+    try:
+        if sys.platform == 'darwin':
+            if sys.version_info < (3, 10):
+                return None  # Cross-process monotonic time on macOS requires Python 3.10.
+            value = subprocess.check_output(['/usr/sbin/sysctl', '-n', 'kern.bootsessionuuid'],
+                                            text=True, timeout=2, stderr=subprocess.DEVNULL)
+        elif sys.platform.startswith('linux'):
+            try:
+                offsets = Path('/proc/self/timens_offsets').read_text()
+            except FileNotFoundError:
+                pass
+            else:
+                if not re.search(r'^monotonic[ \t]+0[ \t]+0[ \t]*$', offsets, re.MULTILINE):
+                    return None
+            value = Path('/proc/sys/kernel/random/boot_id').read_text()
+        elif sys.platform == 'win32':
+            import ctypes
+            from uuid import UUID as BootIdentifier
 
+            # SystemBootEnvironmentInformation starts with a Windows GUID.
+            info = ctypes.create_string_buffer(32)
+            query = ctypes.WinDLL('ntdll.dll').NtQuerySystemInformation
+            if query(90, info, ctypes.sizeof(info), None) != 0 or not any(info.raw[:16]):
+                return None
+            value = str(BootIdentifier(bytes_le=info.raw[:16]))
+        else:
+            return None
+        value = value.strip().lower()
+        return value if UUID.fullmatch(value) else None
+    except (AttributeError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def run(installer, command):
     session = _clock_session()
     path = None
     if session:

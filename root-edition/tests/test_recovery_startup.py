@@ -465,6 +465,76 @@ setImmediate(() => {
             self.assertEqual(caught.exception.details['reason'],'timeout')
             self.assertFalse((root/'recovery-provision.json').exists())
 
+    def test_updater_status_retries_only_explicit_root_busy_replies(self):
+        busy = dict(returnValue=False, root=True, errorText='Recovery busy')
+        success = dict(returnValue=True, root=True)
+        for reply, retry in [(busy, True), (dict(busy, errorCode='concurrent-status-read'), True),
+                             (dict(busy, root=False), False), (dict(busy, errorCode=-1), False),
+                             (dict(busy, errorText='Permission denied'), False)]:
+            child = MagicMock()
+            child.poll.return_value = 0
+            replies = [json.dumps(item).encode() for item in (reply, success)]
+            with self.subTest(reply=reply), patch.object(p.subprocess, 'Popen', return_value=child) as start, \
+                    patch.object(p.select, 'select', return_value=([child.stdout], [], [])), \
+                    patch.object(p.os, 'read', side_effect=replies), patch.object(p.time, 'sleep'):
+                if retry:
+                    self.assertEqual(success, p.rpc('status', retry_busy=True))
+                else:
+                    with self.assertRaises(p.RecoveryRPCError):
+                        p.rpc('status', retry_busy=True)
+                self.assertEqual(2 if retry else 1, start.call_count)
+
+    def test_updater_can_outlast_a_parallel_status_child(self):
+        for seconds, code in [(2.2, {}), (30, {'errorCode': 'concurrent-status-read'})]:
+            busy = dict(returnValue=False, root=True, errorText='Recovery busy', **code)
+            success = dict(returnValue=True, root=True)
+            elapsed = 0
+            child = MagicMock()
+            child.poll.return_value = 0
+
+            def sleep(delay):
+                nonlocal elapsed
+                elapsed += delay
+
+            def reply(*args):
+                return json.dumps(busy if elapsed < seconds else success).encode()
+
+            with self.subTest(seconds=seconds), patch.object(p.subprocess, 'Popen', return_value=child), \
+                    patch.object(p.select, 'select', return_value=([child.stdout], [], [])), \
+                    patch.object(p.os, 'read', side_effect=reply), \
+                    patch.object(p.time, 'monotonic', side_effect=lambda: elapsed), \
+                    patch.object(p.time, 'sleep', side_effect=sleep):
+                self.assertEqual(success, p.rpc('status', retry_busy=True))
+                self.assertEqual(3.75 if seconds == 2.2 else 31.75, elapsed)
+
+    def test_updater_busy_wait_is_bounded_and_only_for_status(self):
+        child = MagicMock()
+        child.poll.return_value = 0
+        raw = b'{"returnValue":false,"root":true,"errorText":"Recovery busy"}'
+        with patch.object(p.subprocess, 'Popen', return_value=child) as start, \
+                patch.object(p.select, 'select', return_value=([child.stdout], [], [])), \
+                patch.object(p.os, 'read', return_value=raw), patch.object(p.time, 'sleep'):
+            with self.assertRaises(p.RecoveryRPCError) as caught:
+                p.rpc('status', retry_busy=True)
+            self.assertEqual('busy', caught.exception.registration_rejection)
+            self.assertEqual(12, start.call_count)
+            for method, retry in [('restore', True), ('status', False)]:
+                start.reset_mock()
+                with self.assertRaises(p.RecoveryRPCError):
+                    p.rpc(method, retry_busy=retry)
+                start.assert_called_once()
+
+    def test_updater_status_keeps_the_original_deadline(self):
+        busy = p.RecoveryRPCError('negative-reply')
+        busy.busy = True
+        with patch.object(p.time, 'monotonic', side_effect=[0, 0, 44.9]), \
+                patch.object(p, '_luna_reply', side_effect=busy) as probe, \
+                patch.object(p.time, 'sleep') as sleep:
+            with self.assertRaises(p.RecoveryRPCError):
+                p.rpc('status', retry_busy=True)
+            probe.assert_called_once()
+            sleep.assert_not_called()
+
     def test_negative_rpc_classifies_service_and_permission_failures_without_raw_text(self):
         for text, category in [('Denied methods call status PRIVATE', 'permission-denied'),
                                ('Service does not exist: PRIVATE', 'service-missing'),

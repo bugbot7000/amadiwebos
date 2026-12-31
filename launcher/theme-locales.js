@@ -1,6 +1,8 @@
 /* Shared theme settings translations. */
 HomeI18n.add({
   'ru': {
+    'Original': 'Оригинал',
+    'Fork': 'Форк',
     'Add theme': 'Добавить тему',
     'Installed themes': 'Установленные темы',
     '{size} MB': '{size} МБ',
@@ -90,6 +92,8 @@ HomeI18n.add({
     'Invalid received theme chunk': 'Некорректный фрагмент полученной темы'
   },
   'de': {
+    'Original': 'Original',
+    'Fork': 'Fork',
     'Add theme': 'Design hinzufügen',
     'Installed themes': 'Installierte Designs',
     '{size} MB': '{size} MB',
@@ -181,6 +185,8 @@ HomeI18n.add({
     'Invalid received theme chunk': 'Ungültiger empfangener Designabschnitt'
   },
   'es': {
+    'Original': 'Original',
+    'Fork': 'Fork',
     'Add theme': 'Añadir tema',
     'Installed themes': 'Temas instalados',
     '{size} MB': '{size} MB',
@@ -272,6 +278,8 @@ HomeI18n.add({
     'Invalid received theme chunk': 'Fragmento del tema recibido no válido'
   },
   'pt-BR': {
+    'Original': 'Original',
+    'Fork': 'Fork',
     'Add theme': 'Adicionar tema',
     'Installed themes': 'Temas instalados',
     '{size} MB': '{size} MB',
@@ -361,6 +369,8 @@ HomeI18n.add({
     'Invalid received theme chunk': 'Fragmento inválido do tema recebido'
   },
   'fr': {
+    'Original': 'Original',
+    'Fork': 'Fork',
     'Add theme': 'Ajouter un thème',
     'Installed themes': 'Thèmes installés',
     '{size} MB': '{size} Mo',
@@ -453,6 +463,8 @@ HomeI18n.add({
     'Invalid received theme chunk': 'Fragment du thème reçu invalide'
   },
   'it': {
+    'Original': 'Originale',
+    'Fork': 'Fork',
     'Add theme': 'Aggiungi tema',
     'Installed themes': 'Temi installati',
     '{size} MB': '{size} MB',
@@ -542,6 +554,8 @@ HomeI18n.add({
     'Invalid received theme chunk': 'Frammento del tema ricevuto non valido'
   },
   'ko': {
+    'Original': '원본',
+    'Fork': '포크',
     'Add theme': '테마 추가',
     'Installed themes': '설치된 테마',
     '{size} MB': '{size} MB',
@@ -630,6 +644,8 @@ HomeI18n.add({
     'Invalid received theme chunk': '받은 테마 조각이 올바르지 않습니다'
   },
   'hi': {
+    'Original': 'मूल',
+    'Fork': 'फ़ोर्क',
     'Add theme': 'थीम जोड़ें',
     'Installed themes': 'इंस्टॉल की गई थीम',
     '{size} MB': '{size} MB',
@@ -719,6 +735,8 @@ HomeI18n.add({
     'Invalid received theme chunk': 'प्राप्त थीम का अंश अमान्य है'
   },
   'pl': {
+    'Original': 'Oryginał',
+    'Fork': 'Fork',
     'Add theme': 'Dodaj motyw',
     'Installed themes': 'Zainstalowane motywy',
     '{size} MB': '{size} MB',
@@ -809,6 +827,8 @@ HomeI18n.add({
     'Invalid received theme chunk': 'Nieprawidłowy fragment odebranego motywu'
   },
   'zh-Hans': {
+    'Original': '原版',
+    'Fork': '分支版',
     'Add theme': '添加主题',
     'Installed themes': '已安装的主题',
     '{size} MB': '{size} MB',
@@ -894,6 +914,8 @@ HomeI18n.add({
     'Invalid received theme chunk': '收到的主题分块无效'
   },
   'zh-Hant': {
+    'Original': '原版',
+    'Fork': '分支版',
     'Add theme': '新增主題',
     'Installed themes': '已安裝的主題',
     '{size} MB': '{size} MB',
@@ -980,6 +1002,8 @@ HomeI18n.add({
     'Invalid received theme chunk': '收到的主題區塊無效'
   },
   'en': {
+    'Original': 'Original',
+    'Fork': 'Fork',
     'Add theme': 'Add theme',
     'Installed themes': 'Installed themes',
     '{size} MB': '{size} MB',
@@ -1072,6 +1096,8 @@ HomeI18n.add({
 /* Czech TV interface (#211). */
 HomeI18n.add({
   'cs': {
+    'Original': 'Originál',
+    'Fork': 'Fork',
     'Add theme': 'Přidat motiv',
     'Installed themes': 'Nainstalované motivy',
     '{size} MB': '{size} MB',
@@ -1166,6 +1192,8 @@ HomeI18n.add({
 /* Romanian TV interface. */
 HomeI18n.add({
   'ro': {
+    'Original': 'Original',
+    'Fork': 'Fork',
     'Add theme': 'Adaugă o temă',
     'Installed themes': 'Teme instalate',
     '{size} MB': '{size} MB',
@@ -1255,5 +1283,97 @@ HomeI18n.add({
       'Răspuns nevalid de la receptorul de teme',
     'Invalid received theme size': 'Dimensiune nevalidă a temei primite',
     'Invalid received theme chunk': 'Fragment nevalid al temei primite'
+  }
+});
+
+HomeI18n.add({
+  'hu': {
+    'Original': 'Eredeti',
+    'Fork': 'Fork',
+    'Add theme': 'Téma hozzáadása',
+    'Installed themes': 'Telepített témák',
+    '{size} MB': '{size} MB',
+    'Video wallpaper': 'Videó háttérkép',
+    'Remove theme?': 'Eltávolítod a témát?',
+    'Classic will be restored.': 'A Classic téma áll vissza.',
+    'Theme network error': 'Hálózati hiba a téma letöltésekor',
+    'Could not download theme': 'Nem sikerült letölteni a témát',
+    'Theme file not found': 'A témafájl nem található',
+    'Theme download timed out': 'A téma letöltése túllépte az időkorlátot',
+    'Switch to another theme before removing this version':
+      'A verzió eltávolítása előtt válts másik témára',
+    'This is a browser preview. The receiver runs on your TV.':
+      'Ez böngészős előnézet. A fogadó a TV-den fut.',
+    'On your TV, open Settings → Themes → Add theme → Receive from computer. Then use Send to TV on this computer.':
+      'A TV-n nyisd meg: Beállítások → Témák → Téma hozzáadása → Fogadás számítógépről. Ezután használd a Küldés TV-re opciót a számítógépen.',
+    'Community themes': 'Közösségi témák',
+    'Send a theme from your computer': 'Téma küldése számítógépről',
+    'More options': 'További lehetőségek',
+    'Themes': 'Témák',
+    'Built-in': 'Beépített',
+    'Downloaded': 'Letöltött',
+    'Unavailable downloaded theme': 'Nem elérhető letöltött téma',
+    'Selected': 'Kiválasztva',
+    'Remove': 'Eltávolítás',
+    'Add by ID': 'Hozzáadás azonosítóval',
+    'Restore Classic': 'Classic visszaállítása',
+    'Clear downloaded themes': 'Letöltött témák törlése',
+    'Clear': 'Törlés',
+    'Cancel': 'Mégse',
+    'Back': 'Vissza',
+    'Theme ID': 'Téma azonosító',
+    'Will open: {url}': 'Megnyitás: {url}',
+    'Load': 'Betöltés',
+    'Choose a theme': 'Téma kiválasztása',
+    'Keep this theme?': 'Megtartod ezt a témát?',
+    'Keep theme': 'Téma megtartása',
+    'Revert': 'Visszaállítás',
+    'Loading themes…': 'Témák betöltése…',
+    'Preparing theme…': 'Téma előkészítése…',
+    'Downloading theme…': 'Téma letöltése…',
+    'Checking theme source…': 'Témaforrás ellenőrzése…',
+    'This collection is empty': 'Ez a gyűjtemény üres',
+    'Reverting in {count} seconds': 'Visszaállítás {count} másodperc múlva',
+    'Downloading file {count} of {total}': '{count} / {total}. fájl letöltése',
+    'Choose a theme for Home. Settings stay standard.':
+      'Válassz témát a kezdőlaphoz. A beállítások kinézete változatlan marad.',
+    'Enter the theme ID, for example 102300a209.':
+      'Add meg a téma azonosítóját, például: 102300a209.',
+    'Classic will be restored. Downloaded themes will be removed.':
+      'A Classic téma áll vissza. A letöltött témák törlődnek.',
+    'Reverting…': 'Visszaállítás…',
+    'Theme showcase': 'Témabemutató',
+    'Choose a preview to see details.': 'Válassz előnézetet a részletekhez.',
+    'Try theme': 'Téma kipróbálása',
+    'Download theme': 'Téma letöltése',
+    'Receive from computer': 'Fogadás számítógépről',
+    'On the same home network, open Send to TV in the computer preview.':
+      'Ugyanazon az otthoni hálózaton nyisd meg a Küldés TV-re opciót a számítógépes előnézetben.',
+    'Six-digit PIN': 'Hatjegyű PIN-kód',
+    'Only share on a trusted home network. The PIN expires after 10 minutes.':
+      'Csak megbízható otthoni hálózaton oszd meg. A PIN-kód 10 perc után lejár.',
+    'Try again': 'Újra',
+    'Refresh': 'Frissítés',
+    'Showing bundled themes. Live catalogue could not be refreshed.':
+      'Beépített témák láthatók. Az online katalógust nem sikerült frissíteni.',
+    'Apply theme': 'Téma alkalmazása',
+    'All available themes are already installed':
+      'Minden elérhető téma már telepítve van',
+    'Starting TV receiver…': 'TV-fogadó indítása…',
+    'Enter this TV address and PIN in Send to TV on your computer.':
+      'Add meg ezt a TV-címet és PIN-kódot a számítógépen a Küldés TV-re ablakban.',
+    'TV address': 'TV-cím',
+    'PIN expires at {time}': 'A PIN-kód lejár: {time}',
+    'Waiting for computer…': 'Várakozás a számítógépre…',
+    'Receiving theme…': 'Téma fogadása…',
+    'Checking received theme…': 'Fogadott téma ellenőrzése…',
+    'Theme receiver session expired. Try again.':
+      'A témafogadó munkamenet lejárt. Próbáld újra.',
+    'Theme receiver stopped. Try again.': 'A témafogadó leállt. Próbáld újra.',
+    'Theme receiver unavailable. Update Home and its service, then try again.':
+      'A témafogadó nem érhető el. Frissítsd a Home-ot és a szolgáltatását, majd próbáld újra.',
+    'Invalid theme receiver response': 'Érvénytelen válasz a témafogadótól',
+    'Invalid received theme size': 'Érvénytelen méretű fogadott téma',
+    'Invalid received theme chunk': 'Érvénytelen fogadott témaadat-részlet'
   }
 });

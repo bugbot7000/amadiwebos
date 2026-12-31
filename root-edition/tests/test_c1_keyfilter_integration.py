@@ -15,6 +15,33 @@ APPINFO = 'usr/palm/applications/com.cleanyourtv.root.preview/appinfo.json'
 
 
 class KeyfilterIntegrationTests(unittest.TestCase):
+    def test_factory_luna_sender_is_limited_to_embedded_recovery(self):
+        p = load('provision')
+        original = {'service':'Name='+p.NAME+'\nExec=/usr/bin/run-js-service -n '+str(p.SERVICE),
+                    'role':json.dumps({'appId':p.NAME})}
+        prior = p.plan(original, p.LEGACY_NODE_COMPOSITOR_CAPABILITIES)
+        sender = 'com.palm.lunasend'
+        self.assertNotIn(sender, json.loads(prior['client']))
+        configured = p.plan(original, p.PALM_RECOVERY_CAPABILITIES)
+        group, = json.loads(configured['client'])[sender]
+        self.assertEqual(json.loads(configured['api'])[group],
+                         [p.NAME+'/status', p.NAME+'/restore', p.NAME+'/boot', p.LEASE_NAME+'/c1AdapterStatus'])
+        # The factory ActivityManager keeps a legacy role: only 'private'
+        # methods are deliverable callbacks there (#410).
+        lease = [p.LEASE_NAME+'/c1Lease', p.LEASE_NAME+'/c1Home']
+        self.assertEqual(json.loads(prior['api'])['private'], lease)
+        self.assertEqual(json.loads(configured['api'])['private'], lease + [p.NAME+'/boot'])
+        self.assertEqual(json.loads(configured['api'])['all'], lease)
+        self.assertEqual(json.loads(configured['api'])['activities.callbacks'], [p.NAME+'/boot'])
+        for role in json.loads(configured['role'])['permissions']:
+            self.assertIn(sender, role['inbound'])
+        with patch.object(p,'LEGACY_NODE_BETA',True), patch.object(p,'secure') as read:
+            read.return_value=json.dumps({'role':{'exeName':'/usr/bin/luna-send','type':'privileged'},
+                                          'permissions':[{'service':sender}]}).encode()
+            self.assertTrue(p.palm_recovery_supported())
+            read.return_value=read.return_value.replace(b'luna-send',b'other')
+            self.assertFalse(p.palm_recovery_supported())
+
     def test_embedded_selection_uses_observed_capabilities_without_version_allowlist(self):
         from runtime import c1_keyfilter
         for model, firmware, webos in (('W17M-observed', '06.10.75', '3.9.0'),
@@ -37,7 +64,7 @@ class KeyfilterIntegrationTests(unittest.TestCase):
             package = load('build').build(bundle, experimental_c1_keyfilter=helper, legacy_node_beta=True)
             from cytv.package import data_files
             metadata = json.loads(data_files(package.read_bytes())[APPINFO])
-            self.assertNotIn('supportQuickStart', metadata)
+            self.assertIs(metadata.get('supportQuickStart'), True)
             subprocess.run([sys.executable, '-c',
                             "from deploy import verify_bundle; verify_bundle('.', allow_experimental=True)"],
                            cwd=bundle, check=True, capture_output=True)
@@ -241,13 +268,15 @@ class PrivateAliasProvisionTests(unittest.TestCase):
             with patch('importlib.util.spec_from_file_location', return_value=spec), \
                  patch('importlib.util.module_from_spec', return_value=p), \
                  patch('updater.device.safe_bytes', side_effect=lambda path, **kwargs: path.read_bytes()), \
-                 patch.object(p, 'refresh') as refresh, patch.object(p, 'rpc', return_value={'root': True}):
+                 patch.object(p, 'refresh') as refresh, patch.object(p, 'rpc', return_value={'root': True}) as rpc:
                 files['service'].write_text(original['service'])
                 device.repair_registration()
+                rpc.assert_called_once_with('status', retry_busy=True)
                 self.assertEqual(files['service'].read_bytes(), enrolled)
                 refresh.assert_called_once()
                 files['service'].write_bytes(b'foreign registration')
                 with self.assertRaisesRegex(ValueError, 'Root service registration conflict'):
                     device.repair_registration()
+                rpc.assert_called_once_with('status', retry_busy=True)
                 self.assertEqual(files['service'].read_bytes(), b'foreign registration')
                 refresh.assert_called_once()

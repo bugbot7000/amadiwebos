@@ -5,7 +5,7 @@ import re
 import shlex
 import time
 
-from . import gen2_profile, package, system_updater_remove
+from . import package, root_profile_inspector, system_updater_remove
 from .errors import UserError
 from .operations import BASE, SYSTEM_UPDATER_STATE
 
@@ -133,10 +133,10 @@ def _capture(installer, expected):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             try:
-                profile = gen2_profile._call_home_function(installer, app, _ROOT_PROFILE, [{'version': expected}])
+                profile = root_profile_inspector._call_home_function(installer, app, _ROOT_PROFILE, [{'version': expected}])
                 if isinstance(profile, dict) and set(profile) == {'schema', 'inventory', 'config', 'settings'}:
                     return profile
-            except (gen2_profile._PageChanging, gen2_profile._PageMissing, OSError, SSHException):
+            except (root_profile_inspector._PageChanging, root_profile_inspector._PageMissing, OSError, SSHException):
                 pass
             except (RuntimeError, EOFError, ValueError, KeyError, TypeError):
                 break
@@ -186,10 +186,12 @@ def _observe(installer, state, *, already_woken=False):
 
 def update(installer, approve):
     profile = installer.profile
-    if profile.get('edition') != 'root' or profile.get('root_variant'):
+    if profile.get('edition') != 'root':
         raise UserError('Use the saved connection for this Clean Your TV installation.')
     if installer.store.pending(profile):
         raise UserError(_ATTENTION, reason_code='pending-operation')
+    if profile.get('root_variant') or installer.native_root_present():
+        raise UserError('Signed Root updates are unavailable on this TV. Keep the saved connection for recovery.')
     if not _supervisor_present(installer):
         raise UserError('Prepare System Updater from this computer first.')
     state = _status_call(installer, 'status')
